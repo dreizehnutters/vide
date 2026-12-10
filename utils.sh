@@ -1,177 +1,715 @@
+# ---= vide.sh core utilities =---
+# shellcheck disable=SC2034
+
+SKIP_MODULE="false"
+LAST_SIGINT_TS=-10
+DRY_RUN="${DRY_RUN:-false}"
+COUNTER=1
+
 trap ctrl_c INT
+
 function ctrl_c() {
-    printf "${EP}skipping current module\n"
+    local now=$SECONDS
+    if (( now - LAST_SIGINT_TS <= 2 )); then
+        printf '\n%baborting vide.sh\n' "$EP" >&2
+        cleanUp
+        exit 130
+    fi
+    LAST_SIGINT_TS=$now
+    SKIP_MODULE="true"
+    printf '\n%bskipping current module (press Ctrl-C again within 2s to abort)\n' "$EP" >&2
 }
 
 function log() {
-    echo -e "[$(date +%d.%m:%H%M)]\t$@" >>"$CMD_LOG"
+    if [[ -n "${CMD_LOG:-}" && -d "$(dirname "$CMD_LOG")" ]]; then
+        printf '[%s]\t%s\n' "$(date +%Y-%m-%d_%H:%M:%S)" "$*" >>"$CMD_LOG"
+    fi
+}
+
+function format_cmd() {
+    local out="" arg
+    for arg in "$@"; do
+        out+="$(printf '%q ' "$arg")"
+    done
+    printf '%s' "${out% }"
+}
+
+function run_cmd() {
+    if [[ "$SKIP_MODULE" == "true" ]]; then
+        return 130
+    fi
+    local formatted
+    formatted="$(format_cmd "$@")"
+    log "$formatted"
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        printf "\t${QP}[DRY-RUN] %s\n" "$formatted"
+        return 0
+    fi
+    "$@"
+}
+
+function run_cmd_out() {
+    local outfile="$1"
+    shift
+    [[ "${1:-}" == "--" ]] && shift
+    if [[ "$SKIP_MODULE" == "true" ]]; then
+        return 130
+    fi
+    local formatted
+    formatted="$(format_cmd "$@") > $(printf '%q' "$outfile")"
+    log "$formatted"
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        printf "\t${QP}[DRY-RUN] %s\n" "$formatted"
+        return 0
+    fi
+    "$@" >"$outfile"
+}
+
+function run_cmd_tee() {
+    local outfile="$1"
+    shift
+    [[ "${1:-}" == "--" ]] && shift
+    if [[ "$SKIP_MODULE" == "true" ]]; then
+        return 130
+    fi
+    local formatted
+    formatted="$(format_cmd "$@") | tee $(printf '%q' "$outfile")"
+    log "$formatted"
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        printf "\t${QP}[DRY-RUN] %s\n" "$formatted"
+        return 0
+    fi
+    "$@" | tee "$outfile"
+}
+
+function require_bin() {
+    local bin_path="$1"
+    local display_name="$2"
+    if [[ -z "$bin_path" || ! -x "$bin_path" ]]; then
+        printf "${EP}%s not found (skipping); run 'vide.sh --verify' to check binaries\n" "$display_name" >&2
+        return 1
+    fi
+    return 0
+}
+
+function resolve_bin() {
+    local var_name="$1"
+    local bin_name="$2"
+    shift 2
+    local current_val="${!var_name:-}"
+    if [[ -n "$current_val" ]]; then
+        return 0
+    fi
+
+    local found=""
+    if found="$(command -v "$bin_name" 2>/dev/null)"; then
+        printf -v "$var_name" '%s' "$found"
+        return 0
+    fi
+
+    local gopath_bin="${GOPATH:-${GO_PATH:-${HOME}/go}}/bin"
+    local search_dirs=(
+        "${HOME}/.pdtm/go/bin"
+        "$gopath_bin"
+        "${HOME}/go/bin"
+        "${HOME}/.local/bin"
+        "/usr/local/bin"
+        "/usr/bin"
+    )
+    local dir candidate
+    for dir in "${search_dirs[@]}"; do
+        candidate="${dir}/${bin_name}"
+        if [[ -x "$candidate" ]]; then
+            printf -v "$var_name" '%s' "$candidate"
+            return 0
+        fi
+    done
+
+    for candidate in "$@"; do
+        if [[ -x "$candidate" ]]; then
+            printf -v "$var_name" '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 0
+}
+
+function resolve_all_bins() {
+    resolve_bin NMAP nmap
+    resolve_bin XMLS xmlstarlet
+    resolve_bin JQ jq
+    resolve_bin WW whatweb
+    resolve_bin SMBMAP smbmap
+    resolve_bin NMBLOOKUP nmblookup
+    resolve_bin ENUM4LINUX enum4linux-ng.py "${HOME}/tools/enum4linux-ng/enum4linux-ng.py" "/usr/bin/enum4linux-ng"
+    resolve_bin FFUF ffuf
+    resolve_bin BYP4 byp4xx
+    resolve_bin SUBJS subjs
+    resolve_bin HTTPX httpx
+    resolve_bin NUCLEI nuclei
+    resolve_bin KATANA katana
+    resolve_bin GOWITNESS gowitness
+    resolve_bin TESTSSL testssl.sh "${HOME}/tools/testssl.sh/testssl.sh" "/usr/bin/testssl"
+    resolve_bin SSHAUDIT ssh-audit
+}
+
+function verify_install() {
+    local git_rel
+    git_rel="$(git --git-dir "${SCRIPTPATH}/.git" log --format='%h %ci' -1 2>/dev/null | awk '{ print "#"$1 }')"
+    printf "running build ${BD}%s${RST}\n" "${git_rel:-unknown}"
+    printf "checking config: '%s'\n" "${RUNNING_CONFIG:-none}"
+
+    # ---= env =---
+    if [[ -n "${HOME:-}" ]]; then
+        printf "${OP}${BD}%-16s${RST} is set to '%s'\n" "HOME" "$HOME"
+    else
+        printf "${EP}${BD}%-16s${RST} not exported\n" "HOME"
+    fi
+
+    local effective_gopath="${GOPATH:-${GO_PATH:-}}"
+    if [[ -n "$effective_gopath" ]]; then
+        printf "${OP}${BD}%-16s${RST} is set to '%s'\n" "GOPATH" "$effective_gopath"
+    else
+        printf "${QP}${BD}%-16s${RST} not exported (using fallback ~/go/bin)\n" "GOPATH"
+    fi
+
+    printf -- '-%.0s' {1..45}
+    printf "\n"
+
+    # ---= bins =---
+    local entry label varname val
+    local bins=(
+        "nmap:NMAP"
+        "xmlstarlet:XMLS"
+        "jq:JQ"
+        "whatweb:WW"
+        "ffuf:FFUF"
+        "byp4xx:BYP4"
+        "subjs:SUBJS"
+        "httpx:HTTPX"
+        "nuclei:NUCLEI"
+        "katana:KATANA"
+        "gowitness:GOWITNESS"
+        "smbmap:SMBMAP"
+        "nmblookup:NMBLOOKUP"
+        "enum4linux-ng:ENUM4LINUX"
+        "testssl.sh:TESTSSL"
+        "ssh-audit:SSHAUDIT"
+    )
+    for entry in "${bins[@]}"; do
+        label="${entry%%:*}"
+        varname="${entry#*:}"
+        val="${!varname:-}"
+        if [[ -n "$val" && -x "$val" ]]; then
+            printf "${OP}${BD}%-16s${RST} %s\n" "$label" "$val"
+        else
+            printf "${EP}${BD}%-16s${RST} not found%s\n" "$label" "${val:+ (configured: $val)}"
+        fi
+    done
+
+    printf -- '-%.0s' {1..45}
+    printf "\n"
+
+    # ---= assets =---
+    local assets=(
+        "wordlist:WORDLIST"
+        "vwordlist:VWORDLIST"
+        "ssh-policy:SSHAUDIT_POLICY"
+    )
+    for entry in "${assets[@]}"; do
+        label="${entry%%:*}"
+        varname="${entry#*:}"
+        val="${!varname:-}"
+        if [[ -n "$val" && -f "$val" ]]; then
+            printf "${OP}${BD}%-16s${RST} %s\n" "$label" "$val"
+        elif [[ "$label" == "ssh-policy" && ( -z "$val" || "$val" == "none" ) ]]; then
+            printf "${QP}${BD}%-16s${RST} disabled\n" "$label"
+        else
+            printf "${QP}${BD}%-16s${RST} not found%s\n" "$label" "${val:+ ($val)}"
+        fi
+    done
+}
+
+function init_workspace() {
+    RUN_TIMESTAMP="$(date +%Y-%m-%d_%H%M%S)"
+    RUN_STARTED_ISO="$(date -Iseconds)"
+    PROJECT_DIR="${OUT_DIR:-$PWD/vide_runs}"
+    WORK_DIR="${PROJECT_DIR}/vide_${RUN_TIMESTAMP}"
+    if [[ -e "$WORK_DIR" ]]; then
+        WORK_DIR="${WORK_DIR}_$$"
+    fi
+    CMD_LOG="${WORK_DIR}/vide.log"
+    TMP_DIR="${WORK_DIR}/tmp"
+
+    mkdir -p "$WORK_DIR" "$TMP_DIR"
+
+    RAW_TARGETS_FILE="${WORK_DIR}/host_port.txt"
+    NMAP_META_FILE="${TMP_DIR}/nmap_meta.txt"
+    WS_FILE="${WORK_DIR}/vide_targets.txt"
+    WEB_TARGETS_FILE="$WS_FILE"
+    TARGETS_FILE="$WEB_TARGETS_FILE"
+    HTTPS_SERVERS="${WORK_DIR}/https_servers.txt"
+    HTTP_SERVERS="${WORK_DIR}/http_servers.txt"
+    CANDIDATES_FILE="$RAW_TARGETS_FILE"
+
+    # Module directories
+    TEMPLATE_DIR="${WORK_DIR}/template"
+    BYP4_DIR="${WORK_DIR}/bypass40X"
+    NMAP_DIR="${WORK_DIR}/nmap_scripts"
+    SCREENSHOT_DIR="${WORK_DIR}/screenshots"
+    HTTPX_DIR="${WORK_DIR}/httpx"
+    HTTPX_LOG="${HTTPX_DIR}/scan.log"
+    HTTPX_JSONL="${HTTPX_DIR}/scan.jsonl"
+    WW_DIR="${WORK_DIR}/whatweb"
+    NUCLEI_DIR="${WORK_DIR}/nuclei"
+    FFUF_DIR="${WORK_DIR}/ffuf"
+    VIRTUAL_DIR="${WORK_DIR}/virtual"
+    SUBJS_DIR="${WORK_DIR}/subjs"
+    TESTSSL_DIR="${WORK_DIR}/testssl"
+    TESTSSL_TMP="${TMP_DIR}/testssl"
+    TESTSSL_ERRORS="${WORK_DIR}/error_on_testssl_scan.txt"
+    SSHAUDIT_DIR="${WORK_DIR}/ssh-audit"
+    CRAWL_DIR="${WORK_DIR}/crawl"
+    METHODS="${TMP_DIR}/methods.txt"
+
+    [[ -n "${DO_TEMPLATE:-}" ]] && mkdir -p "$TEMPLATE_DIR"
+    [[ -n "${DO_404:-}" ]] && mkdir -p "$BYP4_DIR"
+    [[ -n "${DO_NMAP:-}" ]] && mkdir -p "$NMAP_DIR"
+    [[ -n "${DO_SCREENSHOTS:-}" ]] && mkdir -p "$SCREENSHOT_DIR"
+    [[ -n "${DO_HTTPX:-}" ]] && mkdir -p "$HTTPX_DIR"
+    [[ -n "${DO_WHATWEB:-}" ]] && mkdir -p "$WW_DIR"
+    [[ -n "${DO_NUCLEI:-}" ]] && mkdir -p "$NUCLEI_DIR"
+    if [[ -n "${DO_FFUF:-}" ]]; then
+        mkdir -p "$FFUF_DIR"
+        tr ',' '\n' <<<"${FFUF_METHODS:-GET}" | sed '/^[[:space:]]*$/d' >"$METHODS"
+    fi
+    [[ -n "${DO_VIRTUAL:-}" ]] && mkdir -p "$VIRTUAL_DIR"
+    [[ -n "${DO_SUBJS:-}" ]] && mkdir -p "$SUBJS_DIR"
+    [[ -n "${DO_TESTSSL:-}" ]] && { mkdir -p "$TESTSSL_DIR"; : >"$TESTSSL_ERRORS"; }
+    [[ -n "${DO_SSHAUDIT:-}" ]] && mkdir -p "$SSHAUDIT_DIR"
+
+    printf "${QP}working dir -> '${IL}%s${RST}'\n" "$WORK_DIR"
+}
+
+function append_json_to_jsonl() {
+    local src_json="$1"
+    local dst_jsonl="$2"
+    local jq_filter="${3:-.}"
+    if [[ -s "$src_json" && -n "${JQ:-}" && -x "$JQ" ]]; then
+        "$JQ" -c "$jq_filter" "$src_json" >>"$dst_jsonl" 2>/dev/null || true
+    fi
+}
+
+function write_run_meta() {
+    local meta_file="${WORK_DIR}/run_meta.json"
+    local finished_iso
+    finished_iso="$(date -Iseconds)"
+
+    local -a enabled_mods=()
+    [[ -n "${DO_HTTPX:-}" ]] && enabled_mods+=("httpx")
+    [[ -n "${DO_CRAWL:-}" ]] && enabled_mods+=("crawl")
+    [[ -n "${DO_SCREENSHOTS:-}" ]] && enabled_mods+=("screenshot")
+    [[ -n "${DO_WHATWEB:-}" ]] && enabled_mods+=("whatweb")
+    [[ -n "${DO_NUCLEI:-}" ]] && enabled_mods+=("nuclei")
+    [[ -n "${DO_FFUF:-}" ]] && enabled_mods+=("ffuf")
+    [[ -n "${DO_VIRTUAL:-}" ]] && enabled_mods+=("virtual")
+    [[ -n "${DO_SUBJS:-}" ]] && enabled_mods+=("subjs")
+    [[ -n "${DO_404:-}" ]] && enabled_mods+=("bypass40X")
+    [[ -n "${DO_NMAP:-}" ]] && enabled_mods+=("nmap")
+    [[ -n "${DO_TESTSSL:-}" ]] && enabled_mods+=("ssl")
+    [[ -n "${DO_SSHAUDIT:-}" ]] && enabled_mods+=("ssh")
+
+    local raw_cnt web_cnt http_cnt https_cnt
+    raw_cnt="$(count_lines "$RAW_TARGETS_FILE")"
+    web_cnt="$(count_lines "$WEB_TARGETS_FILE")"
+    http_cnt="$(count_lines "$HTTP_SERVERS")"
+    https_cnt="$(count_lines "$HTTPS_SERVERS")"
+
+    if [[ -n "${JQ:-}" && -x "$JQ" ]]; then
+        local mods_json="[]"
+        if [[ "${#enabled_mods[@]}" -gt 0 ]]; then
+            mods_json="$(printf '%s\n' "${enabled_mods[@]}" | "$JQ" -R . | "$JQ" -s .)"
+        fi
+        # shellcheck disable=SC2016
+        "$JQ" -n \
+            --arg version "${VERSION:-2.3}" \
+            --arg started_at "${RUN_STARTED_ISO:-}" \
+            --arg finished_at "$finished_iso" \
+            --arg work_dir "$WORK_DIR" \
+            --arg input_mode "${INPUT_MODE:-}" \
+            --arg input_source "$( [[ "${INPUT_MODE:-}" == "stdin" ]] && printf 'stdin' || printf '%s' "${INPUT_VALUE:-}" )" \
+            --arg proxy "${PROXY:-}" \
+            --argjson threads "${THREADS:-40}" \
+            --argjson rate_limit "${RATE_LIMIT:-100}" \
+            --argjson dry_run "$( [[ "${DRY_RUN:-false}" == "true" ]] && printf 'true' || printf 'false' )" \
+            --argjson modules "$mods_json" \
+            --argjson raw_targets "$raw_cnt" \
+            --argjson web_targets "$web_cnt" \
+            --argjson http_servers "$http_cnt" \
+            --argjson https_servers "$https_cnt" \
+            '{
+                version: $version,
+                started_at: $started_at,
+                finished_at: $finished_at,
+                work_dir: $work_dir,
+                input: { mode: $input_mode, source: $input_source },
+                options: { proxy: $proxy, threads: $threads, rate_limit: $rate_limit, dry_run: $dry_run },
+                modules: $modules,
+                counts: {
+                    raw_targets: $raw_targets,
+                    web_targets: $web_targets,
+                    http_servers: $http_servers,
+                    https_servers: $https_servers
+                }
+            }' >"$meta_file"
+    fi
 }
 
 function display_help() {
+    # shellcheck disable=SC2059
     printf "\
-${IN}Usage:${RST} $(basename "$BASH_SOURCE") input [mods] [options] [misc]
+${IN}Usage:${RST} vide.sh [input] [mods] [options] [misc]
 
-${IN}Required:${RST}
-    input   Specify an input format (e.g., file/path, string or stdin)
+${IN}Input:${RST}
+    input                      Nmap .xml file or directory, target list file,
+                               single target string, or piped via stdin
 
-${IN}Mods:${RST}
-    -sp     Skip probing with ${UL}httpx${RST}
-    -sc     Skip crawling with ${UL}katana${RST}
+${IN}Pipeline Mods:${RST}
+    -sp                        Skip probing with ${UL}httpx${RST}
+    -sc                        Skip crawling with ${UL}katana${RST}
+    --http-only                Only pass HTTP targets from httpx to web modules
+    --https-only               Only pass HTTPS targets from httpx to web modules
 
-${IN}Options:${RST}
-    -es     Enable ${UL}screenshot${RST}
-    -ew     Enable ${UL}whatweb${RST} scans
-    -ea     Enable ${UL}wanalyze${RST} scans
-    -en     Enable ${UL}nmap${RST} script scans
-    -eu     Enable ${UL}nuclei${RST} scans
-    -ei     Enable ${UL}nikto${RST} scans
-    -ef     Enable ${UL}ffuf${RST} brute forcing
-    -ev     Enable ${UL}virtual host${RST} header fuzzing
-    -ej     Enable ${UL}js${RST} crawl
-    -eb     Enable ${UL}bypass${RST} scans
-    -el     Enable ${UL}testssl.sh${RST} scans
-    -eh     Enable ${UL}ssh-audit${RST} scans
-    --all   Enable ${UL}all${RST} modules
+${IN}Web Modules:${RST}
+    -es                        Enable ${UL}gowitness${RST} screenshots (SQLite + JSONL)
+    -ew                        Enable ${UL}whatweb${RST} scans (text + JSONL)
+    -eu                        Enable ${UL}nuclei${RST} scans (text + JSONL w/ req/resp)
+    -ef                        Enable ${UL}ffuf${RST} directory brute forcing (JSON + JSONL)
+    -ev                        Enable ${UL}ffuf${RST} virtual host fuzzing (JSON + JSONL)
+    -ej                        Enable ${UL}katana + subjs${RST} JS crawl
+    -eb                        Enable ${UL}byp4xx${RST} 40X bypass scans
+    --all                      Enable all web modules above
 
-${IN}Misc:${RST}
+${IN}Network / Service Modules:${RST}
+    -en                        Enable ${UL}nmap${RST} NSE script scans (opt-in)
+    -el                        Enable ${UL}testssl.sh${RST} scans (opt-in; log + JSON + JSONL)
+    -eh                        Enable ${UL}ssh-audit${RST} scans w/ BSI TR-02102-4 policy (opt-in; txt + JSON + JSONL)
+    --force                    Run nmap NSE even when XML service confidence <= 3
+    --ssh-policy <path|name>   Override ssh-audit policy file/name (or 'none' to disable)
+
+${IN}Overrides & Misc:${RST}
     -h|--help                  Show this message
-    -c|--config  <config.sh>   Config file to pass (default: custom.sh)
-    -o|--out-dir <path>        Out-dir to work in (default: $PWD)
-    --verify                   Check configuration file (default: config.sh)
+    -c|--config <file>         Config file to load (default: config.sh)
+    -o|--out-dir <path>        Base output directory (default: \$PWD/vide_runs)
+    --proxy <url>              HTTP/SOCKS proxy URL for web tools (e.g. http://127.0.0.1:8080)
+    --threads <n>              Override thread count
+    --rate-limit <n>           Override rate limit
+    --header <hdr>             Custom HTTP header (e.g. 'Authorization: Bearer ...')
+    --wordlist <file>          Override ffuf directory wordlist
+    --dry-run                  Log and print commands without executing them
+    --no-banner                Suppress ASCII banner
+    --verify                   Check binaries, config, and default assets
 
-${IN}Example:${RST}
-    ${IL}# skip crawl, skip probing, do virtual host header scan${RST}
+${IN}Examples:${RST}
+    ${IL}# skip crawl and probing, run virtual host scan on a list of targets${RST}
     vide.sh scope.txt -sp -sc -ev
-    ${IL}# skip crawl, do nuclei, do whatweb on nmap output directory${RST}
-    vide.sh nmap -sc -en -ew
-    ${IL}# with config skip probing, do screenshot on stdin (default to HTTP)${RST}
-    echo example.com | vide.sh -sp -es --config custom.sh
-    ${IL}# ssl scan on target${RST}
+    ${IL}# run nuclei and whatweb on an nmap XML directory or single .xml file${RST}
+    vide.sh nmap/ -sc -eu -ew
+    vide.sh scan.xml -sc -eu -en -eh
+    ${IL}# pipe targets via stdin with flags and proxy${RST}
+    echo example.com | vide.sh -sp -es --proxy http://127.0.0.1:8080
+    ${IL}# ssl and ssh-audit (with default BSI TR-02102-4 policy) on a target${RST}
     vide.sh '10.0.13.37:8443' -el
-    ${IL}# verify current config.sh${RST}
+    vide.sh '10.0.13.37:22' -eh
+    ${IL}# verify current configuration and discovered tools${RST}
     vide.sh --verify\n"
 }
 
 function cleanUp() {
-    rm -rf $TMP_DIR
-    rm -rf /tmp/katana*
-    rm -rf /tmp/httpx*
-    rm -rf /tmp/nuclei*
-    rm -rf $STDIN_HANDLE
+    if [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]]; then
+        rm -rf "$TMP_DIR"
+    fi
 }
 
 function error() {
-    printf "${EP}Error: $1\n\n"
-    display_help
+    printf "${EP}Error: %s\n\n" "$1" >&2
+    display_help >&2
     exit 1
 }
 
 function print_banner() {
-    VS=${BD}${GN}${VERSION}${RST}
+    local vs="${BD}${GN}${VERSION}${RST}"
     printf "\
         _______________
-    $BD==c(___(o(______(_()$RST
-              \=\\
-               )=\\    ┌───────────────────────────$IN~vide~$RST──┐
-              //|\\\\\   │ attack surface enumeration        │
-             //|| \\\\\  │ version: $VS                      │
-            // ||. \\\\\ └──────────────────$IL@dreizehnutters$RST──┘
-          .//  ||   \\\\\ .
-          //  .      \\\\\ \n\n"
-    unset VS
+    ${BD}==c(___(o(______(_()${RST}
+              \\=\\
+               )=\\    ┌───────────────────────────${IN}~vide~${RST}──┐
+              //|\\\\   │ attack surface enumeration        │
+             //|| \\\\  │ version: %s                      │
+            // ||. \\\\ └──────────────────${IL}@dreizehnutters${RST}──┘
+          .//  ||   \\\\ .
+          //  .      \\\\ \n\n" "$vs"
 }
 
-function handle_input() {
-    unset STDIN_FLAG
-    if [[ -f "$1" ]]; then
-        REQUIRED_ARG="$1"
-        FILE_EXTENSION="${REQUIRED_ARG##*.}"
-    elif [[ -d "$1" ]]; then
-        REQUIRED_ARG="$1"
-        IS_DIRECTORY="true"
-    elif [[ -n "$1" ]]; then
-        STDIN_HANDLE="./_vide_input.txt"
-        echo "$1" >$STDIN_HANDLE
-        REQUIRED_ARG=$STDIN_HANDLE
-    else
-        REQUIRED_ARG=$STDIN_HANDLE
-        while IFS= read -r line; do
-            echo "$line" >>"$REQUIRED_ARG"
-        done
-    fi
+function sanitize_filename() {
+    local raw="$1"
+    local clean
+    clean="$(printf '%s' "$raw" | tr -cs 'A-Za-z0-9._-' '_')"
+    clean="${clean#_}"
+    clean="${clean%_}"
+    printf '%s' "${clean:-target}"
 }
 
 function parse() {
+    local input="$1"
     unset DO_SSL
     PROTO="http"
     PORT=0
-    IP=$(echo "$1" | cut -d '/' -f3- | cut -d ':' -f1)
-    if [[ "$1" == *':'* ]]; then
-        if [[ "$1" == *'://'* ]]; then
-            PROTO=$(echo "$1" | cut -d ':' -f1)
-            TMP=$(echo "$1" | cut -d':' -f3-)
-            PORT="${TMP:-80}"
-        else
-            printf "${QP}no protocol handler found defaulting to $PROTO\n"
-            PORT=$(echo "$1" | cut -d ':' -f2)
-        fi
-        [[ $PROTO == "https"* ]] && DO_SSL="true"
-    else
-        printf "${QP}no protocol handler found defaulting to $PROTO\n"
+    URL_PATH=""
+    IP=""
+
+    local rest="$input"
+    if [[ "$rest" == *'://'* ]]; then
+        PROTO="${rest%%://*}"
+        rest="${rest#*://}"
     fi
-    FILE_NAME=$PROTO"_"$IP"_"$PORT
-    REPLY=($PROTO $IP $PORT $FILE_NAME $DO_SSL)
+
+    # Split path/query from authority
+    if [[ "$rest" == */* ]]; then
+        URL_PATH="/${rest#*/}"
+        rest="${rest%%/*}"
+    fi
+
+    # Handle bracketed IPv6 [addr]:port or [addr]
+    if [[ "$rest" == \[*\]* ]]; then
+        IP="${rest%%]*}]"
+        local after_bracket="${rest#*]}"
+        if [[ "$after_bracket" == :* ]]; then
+            PORT="${after_bracket#:}"
+        fi
+    elif [[ "$rest" == *:* ]]; then
+        IP="${rest%%:*}"
+        PORT="${rest#*:}"
+    else
+        IP="$rest"
+    fi
+
+    # Strip any non-numeric trailing junk from PORT if present
+    if [[ -n "$PORT" && ! "$PORT" =~ ^[0-9]+$ ]]; then
+        PORT=0
+    fi
+
+    if [[ "$PROTO" == https* ]]; then
+        DO_SSL="true"
+        [[ "$PORT" -eq 0 ]] && PORT=443
+    elif [[ "$input" == *'://'* && "$PORT" -eq 0 ]]; then
+        PORT=80
+    fi
+
+    # Build clean BASE_URL (scheme://host[:port])
+    if [[ "$PORT" -gt 0 ]] && ! { [[ "$PROTO" == "http" && "$PORT" -eq 80 ]] || [[ "$PROTO" == "https" && "$PORT" -eq 443 ]]; }; then
+        BASE_URL="${PROTO}://${IP}:${PORT}"
+    else
+        BASE_URL="${PROTO}://${IP}"
+    fi
+
+    local slug="${PROTO}_${IP}_${PORT}"
+    if [[ -n "$URL_PATH" && "$URL_PATH" != "/" ]]; then
+        slug="${slug}_${URL_PATH}"
+    fi
+    FILE_NAME="$(sanitize_filename "$slug")"
+    REPLY=("$PROTO" "$IP" "$PORT" "$FILE_NAME" "${DO_SSL:-}")
 }
 
 function dissect() {
-    if [[ "$1" == *'#'* ]]; then
-        DELIM='#'
-        IP=$(echo $1 | cut -d $DELIM -f1)
-        PORT=$(echo $1 | cut -d $DELIM -f2)
-        CONF=$(echo $1 | cut -d $DELIM -f3)
-        SVC=$(echo $1 | cut -d $DELIM -f4-)
-        [ -z "$CONF" ] && CONF=0
-        [ -z "$SVC" ] && SVC="?"
-        REPLY=($IP $PORT $CONF $SVC)
+    local input="$1"
+    if [[ "$input" == *'#'* ]]; then
+        IFS='#' read -r IP PORT CONF SVC <<<"$input"
+        [[ -z "$CONF" || ! "$CONF" =~ ^[0-9]+$ ]] && CONF=0
+        [[ -z "$SVC" ]] && SVC="?"
+        REPLY=("$IP" "$PORT" "$CONF" "$SVC")
     else
         CONF=10
-        parse $1
+        parse "$input"
         SVC="???"
-        REPLY=($IP $PORT $CONF $SVC)
+        REPLY=("$IP" "$PORT" "$CONF" "$SVC")
     fi
 }
 
 function l2() {
-    printf "\t$YL[$COUNTER/$NUM_WS] $RST$BD$1$RST $TARGET\n"
+    printf "\t${YL}[%s/%s] ${RST}${BD}%s${RST} %s\n" "$COUNTER" "${NUM_WS:-0}" "${1:-}" "${TARGET:-}"
+}
+
+function parse_nmap_xml_files() {
+    local -a xml_files=("$@")
+    if ! require_bin "$XMLS" "xmlstarlet"; then
+        exit 1
+    fi
+    local raw_parsed="${TMP_DIR}/nmap_raw.txt"
+    local dedup_parsed="${TMP_DIR}/nmap_dedup.txt"
+
+    if ! "$XMLS" sel -t -m '//port/state[@state="open"]/parent::port' \
+        --if 'ancestor::host/hostnames/hostname[@type="PTR"]/@name' \
+            -v '(ancestor::host/hostnames/hostname[@type="PTR"]/@name)[1]' \
+        --elif 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
+            -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
+        --else \
+            -v '(ancestor::host/address/@addr)[1]' \
+        --break \
+        -o '#' -v './@portid' -o '#' -v './service/@conf' -o '#' -v './service/@name' \
+        -n "${xml_files[@]}" >"$raw_parsed"; then
+        error "xmlstarlet failed while parsing nmap XML input"
+    fi
+
+    grep '#' "$raw_parsed" | sort -u -V \
+        | sort -t'#' -k3,3rn \
+        | awk -F'#' '!a[$1,$2]++' \
+        | sort -V >"$dedup_parsed" || true
+
+    cp "$dedup_parsed" "$NMAP_META_FILE"
+    : >"$RAW_TARGETS_FILE"
+
+    local line
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        dissect "$line"
+        printf '%s:%s\n' "$IP" "$PORT" >>"$RAW_TARGETS_FILE"
+        unset IP PORT CONF SVC
+    done <"$NMAP_META_FILE"
+
+    sort -u -V -o "$RAW_TARGETS_FILE" "$RAW_TARGETS_FILE"
+}
+
+function ingest_input() {
+    local input_mode="$1"
+    local input_value="$2"
+
+    : >"$RAW_TARGETS_FILE"
+    : >"$NMAP_META_FILE"
+
+    case "$input_mode" in
+        xml_dir)
+            local -a xml_files=()
+            local f
+            while IFS= read -r -d '' f; do
+                xml_files+=("$f")
+            done < <(find "$input_value" -maxdepth 1 -type f -name '*.xml' -print0)
+            if [[ "${#xml_files[@]}" -eq 0 ]]; then
+                printf "${EP}no '.xml' files found in '%s'\n" "$input_value" >&2
+                exit 1
+            fi
+            printf "${OP}grepping open ports per host from '%s/*.xml'${RST}\n" "$input_value"
+            parse_nmap_xml_files "${xml_files[@]}"
+            HAS_NMAP_META="true"
+            ;;
+        xml_file)
+            printf "${OP}grepping open ports per host from '%s'${RST}\n" "$input_value"
+            parse_nmap_xml_files "$input_value"
+            HAS_NMAP_META="true"
+            ;;
+        list_file)
+            grep -v '^[[:space:]]*#' "$input_value" | sed '/^[[:space:]]*$/d' | sort -u -V >"$RAW_TARGETS_FILE" || true
+            ;;
+        direct)
+            printf '%s\n' "$input_value" | sed '/^[[:space:]]*$/d' >"$RAW_TARGETS_FILE"
+            ;;
+        stdin)
+            grep -v '^[[:space:]]*#' <<<"$input_value" | sed '/^[[:space:]]*$/d' | sort -u -V >"$RAW_TARGETS_FILE" || true
+            ;;
+        *)
+            error "No valid input provided."
+            ;;
+    esac
+}
+
+function has_web_modules() {
+    [[ -n "${DO_SCREENSHOTS:-}" || -n "${DO_WHATWEB:-}" \
+        || -n "${DO_NUCLEI:-}" || -n "${DO_FFUF:-}" \
+        || -n "${DO_VIRTUAL:-}" || -n "${DO_SUBJS:-}" || -n "${DO_404:-}" ]]
+}
+
+function has_net_modules() {
+    [[ -n "${DO_NMAP:-}" || -n "${DO_TESTSSL:-}" || -n "${DO_SSHAUDIT:-}" ]]
+}
+
+function count_lines() {
+    local file="$1"
+    if [[ -f "$file" ]]; then
+        wc -l <"$file" | tr -d '[:space:]'
+    else
+        printf '0'
+    fi
+}
+
+function run_module() {
+    local mod_file="$1"
+    SKIP_MODULE="false"
+    COUNTER=1
+    # shellcheck source=/dev/null
+    source "${MODULE_PATH}/${mod_file}"
+    SKIP_MODULE="false"
+    COUNTER=1
 }
 
 function exec_modules() {
-    [[ $NUM_WS -eq 0 ]] && {
-        printf "${EP}no servers to work on\n"
-        exit 0
-    }
-    printf "${OP}working on $LI$NUM_WS$RST targets$RST\n"
-    NUM_FLAGS="$(set | grep -i "DO_" | tr ' ' '\n' | grep true | wc -l)"
-    [[ -n "$DO_SCREENSHOTS" ]] && . $MODULE_PATH/screenshot.sh
-    [[ -n "$DO_WHATWEB" ]] && . $MODULE_PATH/whatweb.sh
-    [[ -n "$DO_WA" ]] && . $MODULE_PATH/webanalyze.sh
-    [[ -n "$DO_NUCLEI" ]] && . $MODULE_PATH/nuclei.sh
-    [[ -n "$DO_NIKTO" ]] && . $MODULE_PATH/nikto.sh
-    [[ -n "$DO_FFUF" ]] && . $MODULE_PATH/ffuf.sh
-    [[ -n "$DO_VIRTUAL" ]] && . $MODULE_PATH/virtual.sh
-    [[ -n "$DO_SUBJS" ]] && . $MODULE_PATH/subjs.sh
-    [[ -n "$DO_404" ]] && . $MODULE_PATH/bypass40X.sh
-    [[ -n "$DO_NMAP" ]] && . $MODULE_PATH/nmap.sh
-    [[ -n "$DO_TESTSSL" ]] && . $MODULE_PATH/ssl.sh
-    [[ -n "$DO_SSHAUDIT" ]] && . $MODULE_PATH/ssh.sh
-    printf "${MP}enjoy$RST\n"
+    local web_count net_count
+    web_count="$(count_lines "$WEB_TARGETS_FILE")"
+    net_count="$(count_lines "$RAW_TARGETS_FILE")"
+
+    if has_web_modules; then
+        if [[ "$web_count" -eq 0 ]]; then
+            printf '%bno web targets to work on\n' "$EP"
+        else
+            TARGETS_FILE="$WEB_TARGETS_FILE"
+            NUM_WS="$web_count"
+            printf "${OP}working on ${LI}%s${RST} web targets${RST}\n" "$NUM_WS"
+            [[ -n "${DO_SCREENSHOTS:-}" ]] && run_module "screenshot.sh"
+            [[ -n "${DO_WHATWEB:-}" ]] && run_module "whatweb.sh"
+            [[ -n "${DO_NUCLEI:-}" ]] && run_module "nuclei.sh"
+            [[ -n "${DO_FFUF:-}" ]] && run_module "ffuf.sh"
+            [[ -n "${DO_VIRTUAL:-}" ]] && run_module "virtual.sh"
+            [[ -n "${DO_SUBJS:-}" ]] && run_module "katana.sh"
+            [[ -n "${DO_404:-}" ]] && run_module "bypass40X.sh"
+        fi
+    fi
+
+    if has_net_modules; then
+        if [[ "$net_count" -eq 0 ]]; then
+            printf '%bno network targets to work on\n' "$EP"
+        else
+            printf "${OP}working on ${LI}%s${RST} network targets${RST}\n" "$net_count"
+            if [[ -n "${DO_NMAP:-}" ]]; then
+                if [[ "${HAS_NMAP_META:-false}" == "true" ]]; then
+                    TARGETS_FILE="$NMAP_META_FILE"
+                else
+                    TARGETS_FILE="$RAW_TARGETS_FILE"
+                fi
+                NUM_WS="$(count_lines "$TARGETS_FILE")"
+                run_module "nmap.sh"
+            fi
+            if [[ -n "${DO_TESTSSL:-}" ]]; then
+                TARGETS_FILE="$RAW_TARGETS_FILE"
+                NUM_WS="$net_count"
+                run_module "ssl.sh"
+            fi
+            if [[ -n "${DO_SSHAUDIT:-}" ]]; then
+                TARGETS_FILE="$RAW_TARGETS_FILE"
+                NUM_WS="$net_count"
+                run_module "ssh.sh"
+            fi
+        fi
+    fi
+
+    write_run_meta
+    printf '%benjoy%b\n' "$MP" "$RST"
 }
 
 function run_modules() {
-    sort -u -o $TARGETS_FILE{,}
-    [[ -n $TARGETS_FILE ]] && NUM_WS=$(wc -l "$TARGETS_FILE" | cut -d' ' -f1) || {
-        TARGETS_FILE=$CANDIDATES_FILE
-        NUM_WS=$(wc -l "$TARGETS_FILE" | cut -d' ' -f1)
-    }
+    if [[ -f "$WEB_TARGETS_FILE" ]]; then
+        sort -u -V -o "$WEB_TARGETS_FILE" "$WEB_TARGETS_FILE"
+    fi
+    if [[ -f "$RAW_TARGETS_FILE" ]]; then
+        sort -u -V -o "$RAW_TARGETS_FILE" "$RAW_TARGETS_FILE"
+    fi
     exec_modules
 }

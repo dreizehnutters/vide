@@ -1,7 +1,9 @@
 # adapted from leebaird/discover/main/nse.sh
+# shellcheck disable=SC2086
 
 DELAY=0
-OUT_PATH="$NMAP_DIR/$IP_$PORT"
+UNKOWN=""
+OUT_PATH="${NMAP_DIR}/${IP}_${PORT}"
 
 if [[ "$PORT" = 13 ]]; then
      sudo $NMAP $IP -Pn -n --open -p13 --script-timeout 20s \
@@ -33,7 +35,7 @@ fi
 
 if [[ "$PORT" = 25 || "$PORT" = 465 || "$PORT" = 587 ]]; then
      sudo $NMAP $IP -Pn -n --open -p25,465,587 --script-timeout 20s \
-          --script=banner,smtp-commands,smtp-ntlm-info,smtp-open-relay,smtp-strangeport,smtp-enum-users,ssl-cert,ssl-cert-intaddr,ssl-ccs-injection,ssl-date,ssl-dh-params,ssl-enum-ciphers,ssl-heartbleed,ssl-known-key,ssl-poodle,sslv2,sslv2-drown,tls-nextprotoneg --script-args smtp-enum-users.methods={EXPN,RCPT,VRFY} -g $PORT \
+          --script=banner,smtp-commands,smtp-ntlm-info,smtp-open-relay,smtp-strangeport,smtp-enum-users,ssl-cert,ssl-cert-intaddr,ssl-ccs-injection,ssl-date,ssl-dh-params,ssl-enum-ciphers,ssl-heartbleed,ssl-known-key,ssl-poodle,sslv2,sslv2-drown,tls-nextprotoneg --script-args 'smtp-enum-users.methods={EXPN,RCPT,VRFY}' -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -68,15 +70,14 @@ fi
 
 if [[ "$PORT" = 79 ]]; then
      sudo $NMAP $IP -Pn -n --open -p79 --script-timeout 20s \
-          UNKOWN="false"--script=
-     finger -g $PORT \
+          --script=finger -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
 
 if [[ "$PORT" = 80 ]]; then
      sudo $NMAP $IP -Pn -n --open -p80 --script-timeout 20s \
-          --script='*http*' -g $PORT \
+          --script=http-title,http-headers,http-methods,http-robots.txt,http-server-header,http-auth-finder,http-security-headers,http-vhosts,http-enum -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -121,7 +122,9 @@ if [[ "$PORT" = 135 ]]; then
           --script=nbstat -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
 
-     $ENUM4LINUX $IP | tee $NMAP_DIR/enum4linux.txt
+     if [[ -n "${ENUM4LINUX:-}" && -x "$ENUM4LINUX" ]]; then
+          $ENUM4LINUX "$IP" | tee "${NMAP_DIR}/${IP}_enum4linux.txt"
+     fi
      UNKOWN="false"
 fi
 
@@ -130,7 +133,9 @@ if [[ "$PORT" = 137 ]]; then
           --script=nbstat -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
 
-     nmblookup -A $IP | tee $NMAP_DIR/nmblookup.txt
+     if [[ -n "${NMBLOOKUP:-}" && -x "$NMBLOOKUP" ]]; then
+          $NMBLOOKUP -A "$IP" | tee "${NMAP_DIR}/${IP}_nmblookup.txt"
+     fi
      UNKOWN="false"
 fi
 
@@ -164,7 +169,7 @@ fi
 
 if [[ "$PORT" = 443 ]]; then
      sudo $NMAP $IP -Pn -n --open -p443 --script-timeout 20s \
-          --script='*http*' -g $PORT \
+          --script=http-title,http-headers,http-methods,http-robots.txt,http-server-header,http-auth-finder,http-security-headers,http-vhosts,http-enum,ssl-cert,ssl-enum-ciphers -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -174,8 +179,11 @@ if [[ "$PORT" = 445 ]]; then
           --script='smb-enum*' -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
 
-     $SMBMAP -H $IP -u '' -p '' -r --dir-only --no-write-check | tee $NMAP_DIR/smb_zero.txt
-     $SMBMAP -H $IP -u 'GEBW4$h3r3' -p '' -r --dir-only --no-write-check | tee $NMAP_DIR/smb_null.txt
+     if [[ -n "${SMBMAP:-}" && -x "$SMBMAP" ]]; then
+          $SMBMAP -H "$IP" -u '' -p '' -r --dir-only --no-write-check | tee "${NMAP_DIR}/${IP}_smb_zero.txt"
+          # shellcheck disable=SC2016
+          $SMBMAP -H "$IP" -u 'GEBW4$h3r3' -p '' -r --dir-only --no-write-check | tee "${NMAP_DIR}/${IP}_smb_null.txt"
+     fi
 
      UNKOWN="false"
 fi
@@ -189,7 +197,7 @@ fi
 
 if [[ "$PORT" = 502 ]]; then
      # --script-args modbus-discover.aggressive=true
-     sudo $NMAP $IP -Pn -n -sU --open -p500 --script-timeout 20s \
+     sudo $NMAP $IP -Pn -n --open -p502 --script-timeout 20s \
           --script=modbus-discover -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
@@ -302,8 +310,7 @@ fi
 
 if [[ "$PORT" = 1433 ]]; then
      sudo $NMAP $IP -Pn -n --open -p1433 --script-timeout 20s \
-          UNKOWN="false"--script=ms-sql-con
-     fig,ms-sql-dac,ms-sql-dump-hashes,ms-sql-empty-password,ms-sql-info,ms-sql-ntlm-info -g $PORT \
+          --script=ms-sql-config,ms-sql-dac,ms-sql-dump-hashes,ms-sql-empty-password,ms-sql-info,ms-sql-ntlm-info -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -611,8 +618,7 @@ fi
 
 if [[ "$PORT" = 9100 ]]; then
      sudo $NMAP $IP -Pn -n --open -p9100 --script-timeout 20s \
-          UNKOWN="false"--script=lexmark-con
-     fig -g $PORT \
+          --script=lexmark-config -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -696,8 +702,7 @@ fi
 
 if [[ "$PORT" = 31337 ]]; then
      sudo $NMAP $IP -Pn -n -sU --open -p31337 --script-timeout 20s \
-          UNKOWN="false"--script=backori
-     fice-info -g $PORT \
+          --script=backorifice-info -g $PORT \
           --scan-delay $DELAY -oA $OUT_PATH
      UNKOWN="false"
 fi
@@ -752,5 +757,5 @@ if [[ "$PORT" = 60010 || "$PORT" = 60030 ]]; then
 fi
 
 if [ -z "$UNKOWN" ]; then
-     printf "\t${QP}no rule for port: $BD$PORT$RST\n"
+     printf '\t%bno rule for port: %b%s%b\n' "$QP" "$BD" "$PORT" "$RST"
 fi

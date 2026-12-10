@@ -1,16 +1,24 @@
-# ---= template =---
-printf "$OP$IN$(basename $BASH_SOURCE) t e m p l a t e:$RST\n"
-for TARGET in $(grep -v "#" "$TARGETS_FILE" | sort -V); do
-    parse $TARGET    
-    l2 "t e m p l a t e"
+# ---= module template =---
+printf "${OP}${IN}%s template:${RST}\n" "$(basename "${BASH_SOURCE[0]}")"
+
+# if ! require_bin "$MY_TOOL" "my_tool"; then
+#     return 0 2>/dev/null || exit 0
+# fi
+# mkdir -p "$TEMPLATE_DIR"
+
+while IFS= read -r TARGET; do
+    [[ -z "$TARGET" || "$TARGET" == \#* ]] && continue
+    [[ "$SKIP_MODULE" == "true" ]] && break
+
+    parse "$TARGET"
+    l2 "template scan"
     # vvvvvv
-    # do stuff here
+    # run_cmd "$MY_TOOL" -u "$TARGET" -o "${TEMPLATE_DIR}/${FILE_NAME}.txt" || true
     # ^^^^^^
-    log $cmd
-    $cmd
-    unset cmd
-    let COUNTER++
-    unset {PROTO,IP,PORT,FILE_NAME,DO_SSL}
-done
+
+    ((COUNTER++))
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL
+done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | sort -V)
+
 # epilog
 COUNTER=1

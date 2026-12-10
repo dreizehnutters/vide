@@ -1,0 +1,31 @@
+# BSI TR-02102-4 aligned SSH-2 baseline policy for ssh-audit (v3.2+)
+# Reference: BSI Technical Guideline TR-02102-4 (Use of Secure Shell (SSH))
+#
+# Notes:
+# - Uses baseline matching (allow_algorithm_subset_and_reordering = true,
+#   allow_larger_keys = true) so servers offering any subset of approved
+#   algorithms or stronger key sizes pass compliance checks.
+# - Minimum RSA host key and DH group-exchange modulus size: 3072 bits
+#   (BSI TR-02102-1 / TR-02102-4 >= 3000 bits for long-term security).
+# - Only SSHv2 AES-GCM (AEAD) and AES-CTR ciphers with SHA-2 HMAC / EtM MACs
+#   are permitted; CBC, 3DES, RC4, SHA-1, and legacy ssh-rsa are disallowed.
+
+name = "BSI TR-02102-4 (SSH)"
+version = 1
+
+allow_algorithm_subset_and_reordering = true
+allow_larger_keys = true
+
+compressions = none
+
+host keys = ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, ecdsa-sha2-nistp521, x509v3-ecdsa-sha2-nistp256, x509v3-ecdsa-sha2-nistp384, x509v3-ecdsa-sha2-nistp521, rsa-sha2-256, rsa-sha2-512, ssh-ed25519
+
+host_key_sizes = {"rsa-sha2-256": {"hostkey_size": 3072}, "rsa-sha2-512": {"hostkey_size": 3072}}
+
+key exchanges = mlkem768x25519-sha256, sntrup761x25519-sha512, sntrup761x25519-sha512@openssh.com, curve25519-sha256, curve25519-sha256@libssh.org, ecdh-sha2-nistp256, ecdh-sha2-nistp384, ecdh-sha2-nistp521, diffie-hellman-group-exchange-sha256, diffie-hellman-group15-sha512, diffie-hellman-group16-sha512, diffie-hellman-group18-sha512
+
+dh_modulus_sizes = {"diffie-hellman-group-exchange-sha256": 3072}
+
+ciphers = aes256-gcm@openssh.com, aes128-gcm@openssh.com, aes256-ctr, aes192-ctr, aes128-ctr
+
+macs = hmac-sha2-512-etm@openssh.com, hmac-sha2-256-etm@openssh.com, hmac-sha2-512, hmac-sha2-256

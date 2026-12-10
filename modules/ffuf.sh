@@ -1,14 +1,53 @@
-# ---= directory brute force =---
-printf "$OP$IN$(basename $BASH_SOURCE) dir brute force:$RST\n"
-for TARGET in $(grep -v "#" "$TARGETS_FILE" | sort -V); do
-    parse $TARGET
-    l2
-    [[ "$PORT" -gt 0 ]] && scope="$IP:$PORT" || scope="$TARGET"
-    echo "" | $FFUF -X METHOD -u "$PROTO://$scope/FUZZ" -w "$METHODS":METHOD,"$WORDLIST":FUZZ -ac -c -e $EXTENSIONS -t "$THREADS" -of $FFUF_OUTFORMAT -o "$FFUF_DIR/$FILE_NAME.$FFUF_OUTFORMAT"
-    log $cmd
-    $cmd
-    unset cmd
-    unset {PROTO,IP,PORT,FILE_NAME,DO_SSL}
-done
+# ---= directory brute force (JSON + merged JSONL) =---
+printf "${OP}${IN}%s dir brute force:${RST}\n" "$(basename "${BASH_SOURCE[0]}")"
+
+if ! require_bin "$FFUF" "ffuf"; then
+    return 0
+fi
+if [[ ! -f "$WORDLIST" ]]; then
+    printf "${EP}wordlist not found: '%s' (skipping ffuf)\n" "$WORDLIST" >&2
+    return 0
+fi
+
+mkdir -p "$FFUF_DIR"
+[[ -f "$METHODS" ]] || tr ',' '\n' <<<"${FFUF_METHODS:-GET}" | sed '/^[[:space:]]*$/d' >"$METHODS"
+
+while IFS= read -r TARGET; do
+    [[ -z "$TARGET" || "$TARGET" == \#* ]] && continue
+    [[ "$SKIP_MODULE" == "true" ]] && break
+
+    parse "$TARGET"
+    l2 "ffuf dir scan"
+
+    if [[ "$TARGET" == *'://'* ]]; then
+        target_url="${TARGET%/}/FUZZ"
+    else
+        target_url="${BASE_URL%/}${URL_PATH%/}/FUZZ"
+    fi
+
+    out_file="${FFUF_DIR}/${FILE_NAME}.${FFUF_OUTFORMAT}"
+    ffuf_cmd=(
+        "$FFUF" -X METHOD -u "$target_url"
+        -w "${METHODS}:METHOD,${WORDLIST}:FUZZ"
+        -ac -c -e "$EXTENSIONS"
+        -t "$THREADS"
+        -of "$FFUF_OUTFORMAT"
+        -o "$out_file"
+    )
+    [[ -n "${CUSTOM_HEADER:-}" ]] && ffuf_cmd+=(-H "$CUSTOM_HEADER")
+    [[ -n "${PROXY:-}" ]] && ffuf_cmd+=(-x "$PROXY")
+
+    run_cmd "${ffuf_cmd[@]}" </dev/null || true
+
+    ((COUNTER++))
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL target_url out_file ffuf_cmd
+done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | sort -V)
+
+if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
+    : >"${FFUF_DIR}/all.jsonl"
+    while IFS= read -r -d '' jf; do
+        append_json_to_jsonl "$jf" "${FFUF_DIR}/all.jsonl" '.results[]?'
+    done < <(find "$FFUF_DIR" -maxdepth 1 -type f -name '*.json' -print0)
+fi
 # epilog
 COUNTER=1

@@ -1,155 +1,279 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034
+set -uo pipefail
 
-# TODO
-# add 404bypass
+SCRIPTPATH="$(dirname "$(realpath "$0")")"
+MODULE_PATH="${SCRIPTPATH}/modules"
 
-SCRIPTPATH="$(dirname $(realpath "$0"))"
-[[ -f "$SCRIPTPATH/colors.sh" ]] && . "$SCRIPTPATH/colors.sh" || { printf "'$SCRIPTPATH/colors.sh' could not be located\n"; exit 1; }
+if [[ -f "${SCRIPTPATH}/colors.sh" ]]; then
+    # shellcheck source=/dev/null
+    source "${SCRIPTPATH}/colors.sh"
+else
+    printf "'%s/colors.sh' could not be located\n" "$SCRIPTPATH" >&2
+    exit 1
+fi
 
-# ---= load functions =---
-source $SCRIPTPATH/utils.sh
+# shellcheck source=/dev/null
+source "${SCRIPTPATH}/utils.sh"
 
-# --= argument parser =--
-OUT_DIR="$PWD/vide_runs"
+# ---= defaults & CLI state =---
+OUT_DIR="${PWD}/vide_runs"
 DO_HTTPX="true"
 DO_CRAWL="true"
-STDIN_FLAG="true"
-if [[ $# -gt 0 ]]; then
+DRY_RUN="false"
+CHECK_INSTALL=""
+USE_CC=""
+CUSTOM_CONFIG=""
+RAW_INPUT_ARG=""
+HTTP_ONLY=""
+HTTPS_ONLY=""
+FORCE_EXEC=""
+HAS_NMAP_META="false"
+
+# CLI overrides (applied after config.sh loads)
+CLI_NO_BANNER=""
+CLI_PROXY=""
+CLI_THREADS=""
+CLI_RATE_LIMIT=""
+CLI_HEADER=""
+CLI_WORDLIST=""
+CLI_SSH_POLICY=""
+
+# ---= argument parser =---
+if [[ $# -eq 0 && -t 0 ]]; then
+    display_help
+    exit 1
+fi
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -sp) unset DO_HTTPX ;;
-        -sc) unset DO_CRAWL ;;
+        -sp) DO_HTTPX="" ;;
+        -sc) DO_CRAWL="" ;;
+        --http-only) HTTP_ONLY="true" ;;
+        --https-only) HTTPS_ONLY="true" ;;
         -es) DO_SCREENSHOTS="true" ;;
         -ew) DO_WHATWEB="true" ;;
-        -ea) DO_WA="true" ;;
         -eu) DO_NUCLEI="true" ;;
-        -ei) DO_NIKTO="true" ;;
         -ef) DO_FFUF="true" ;;
         -ev) DO_VIRTUAL="true" ;;
         -ej) DO_SUBJS="true" ;;
         -eb) DO_404="true" ;;
-        -en) DO_NMAP="true";unset {DO_CRAWL,DO_HTTPX} ;;
-        -el) DO_TESTSSL="true";unset {DO_CRAWL,DO_HTTPX} ;;
-        -eh) DO_SSHAUDIT="true";unset {DO_CRAWL,DO_HTTPX} ;;
+        --all)
+            DO_SCREENSHOTS="true"
+            DO_WHATWEB="true"
+            DO_NUCLEI="true"
+            DO_FFUF="true"
+            DO_VIRTUAL="true"
+            DO_SUBJS="true"
+            DO_404="true"
+            ;;
+        -en) DO_NMAP="true" ;;
+        -el) DO_TESTSSL="true" ;;
+        -eh) DO_SSHAUDIT="true" ;;
+        --force) FORCE_EXEC="true" ;;
+        --dry-run) DRY_RUN="true" ;;
+        --no-banner) CLI_NO_BANNER="true" ;;
+        --verify) CHECK_INSTALL="true" ;;
         -c|--config)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
             USE_CC="true"
             CUSTOM_CONFIG="$2"
             shift
             ;;
         -o|--out-dir)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
             OUT_DIR="$2"
             shift
             ;;
-        --verify) CHECK_INSTALL="true" ;;
+        --proxy)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            CLI_PROXY="$2"
+            shift
+            ;;
+        --threads)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            [[ ! "$2" =~ ^[0-9]+$ ]] && error "--threads requires a positive integer"
+            CLI_THREADS="$2"
+            shift
+            ;;
+        --rate-limit)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            [[ ! "$2" =~ ^[0-9]+$ ]] && error "--rate-limit requires a positive integer"
+            CLI_RATE_LIMIT="$2"
+            shift
+            ;;
+        --header)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            CLI_HEADER="$2"
+            shift
+            ;;
+        --wordlist)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            CLI_WORDLIST="$2"
+            shift
+            ;;
+        --ssh-policy)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            CLI_SSH_POLICY="$2"
+            shift
+            ;;
         -h|--help)
             display_help
             exit 0
             ;;
         -*)
             error "Unknown argument: $1"
-        ;;
+            ;;
         *)
-        if [[ -n "$REQUIRED_ARG" ]]; then
-            error "Only one required argument should be provided."
-        fi
-        OLD="$1"
-        handle_input "$1"
-        ;;
+            if [[ -n "$RAW_INPUT_ARG" ]]; then
+                error "Only one input argument should be provided (got '$RAW_INPUT_ARG' and '$1')."
+            fi
+            RAW_INPUT_ARG="$1"
+            ;;
     esac
     shift
 done
-else
-    if [ -t 0 ]; then
-        display_help; exit 1
-    fi
-    handle_input "$(cat)"
+
+if [[ -n "$HTTP_ONLY" && -n "$HTTPS_ONLY" ]]; then
+    error "--http-only and --https-only cannot be used together."
 fi
 
 # ---= load config =---
-MODULE_PATH="$SCRIPTPATH/modules"
-if [ -n "$USE_CC" ]; then
-  [[ -f "$CUSTOM_CONFIG" ]] && RUNNING_CONFIG=$CUSTOM_CONFIG
+RUNNING_CONFIG=""
+if [[ -n "$USE_CC" ]]; then
+    [[ -f "$CUSTOM_CONFIG" ]] && RUNNING_CONFIG="$CUSTOM_CONFIG"
 else
-  [[ -f "${SCRIPTPATH}/config.sh" ]] && RUNNING_CONFIG="${SCRIPTPATH}/config.sh"
+    [[ -f "${SCRIPTPATH}/config.sh" ]] && RUNNING_CONFIG="${SCRIPTPATH}/config.sh"
 fi
-if [[ -n $RUNNING_CONFIG ]]; then
-    . "${RUNNING_CONFIG}"
+
+if [[ -n "$RUNNING_CONFIG" ]]; then
+    # shellcheck source=/dev/null
+    source "$RUNNING_CONFIG"
 else
-    printf "${EP}no config loaded ('config.sh' not found in '$(echo $SCRIPTPATH)/')\n"
+    printf "${EP}no config loaded ('%s' not found)\n" "${CUSTOM_CONFIG:-${SCRIPTPATH}/config.sh}" >&2
     exit 1
 fi
-if [ -n "$CHECK_INSTALL" ]; then
-    CHECK=true
-    . "$SCRIPTPATH"/colors.sh
-    . $RUNNING_CONFIG
+
+# Apply CLI overrides over config.sh values
+[[ -n "$CLI_NO_BANNER" ]] && SHOW_BANNER="false"
+[[ -n "$CLI_PROXY" ]] && PROXY="$CLI_PROXY"
+[[ -n "$CLI_THREADS" ]] && THREADS="$CLI_THREADS"
+[[ -n "$CLI_RATE_LIMIT" ]] && RATE_LIMIT="$CLI_RATE_LIMIT"
+[[ -n "$CLI_HEADER" ]] && CUSTOM_HEADER="$CLI_HEADER"
+[[ -n "$CLI_WORDLIST" ]] && WORDLIST="$CLI_WORDLIST"
+[[ -n "$CLI_SSH_POLICY" ]] && SSHAUDIT_POLICY="$CLI_SSH_POLICY"
+
+# Auto-discover any unset binaries
+resolve_all_bins
+
+if [[ -n "$CHECK_INSTALL" ]]; then
+    verify_install
+    exit 0
 fi
 
-# ---= main =----
-if $SHOW_BANNER; then
+# ---= determine input source =---
+INPUT_MODE=""
+INPUT_VALUE=""
+if [[ -n "$RAW_INPUT_ARG" ]]; then
+    if [[ -d "$RAW_INPUT_ARG" ]]; then
+        INPUT_MODE="xml_dir"
+        INPUT_VALUE="$RAW_INPUT_ARG"
+    elif [[ -f "$RAW_INPUT_ARG" ]]; then
+        if [[ "${RAW_INPUT_ARG##*.}" == "xml" ]]; then
+            INPUT_MODE="xml_file"
+        else
+            INPUT_MODE="list_file"
+        fi
+        INPUT_VALUE="$RAW_INPUT_ARG"
+    else
+        INPUT_MODE="direct"
+        INPUT_VALUE="$RAW_INPUT_ARG"
+    fi
+elif [[ ! -t 0 ]]; then
+    INPUT_MODE="stdin"
+    INPUT_VALUE="$(cat)"
+else
+    error "No input provided (pass a file/dir/target or pipe via stdin)."
+fi
+
+# If only network modules were selected (no web modules), skip web probing/crawling automatically
+if has_net_modules && ! has_web_modules; then
+    DO_HTTPX=""
+    DO_CRAWL=""
+fi
+
+# ---= initialize workspace & banner =---
+if [[ "${SHOW_BANNER:-true}" == "true" ]]; then
     print_banner
 fi
-if [[ "$IS_DIRECTORY" == "true" ]]; then
-    nmap_data="$TMP_DIR/parsed.txt"
-    [[ "$(find $REQUIRED_ARG/*.xml -type f 2>/dev/null | wc -l)" == "0" ]] && { printf "${EP} no '.xml' data found in '$REQUIRED_ARG'"; exit 1; }
-    printf "${OP}grepping open ports per host from '$REQUIRED_ARG/*.xml'$RST\n"
-    $XMLS sel -t -m '//port/state[@state="open"]/parent::port' \
-                -v 'ancestor::host/hostnames/hostname[@type="PTR"]/@name | ancestor::host/address[@addrtype="ipv4"]/@addr' \
-                -o '#' -v './@portid' -o '#' -v './service/@conf' -o '#' -v './service/@name' \
-                -n "$REQUIRED_ARG"/*.xml | grep '#' | sort -u -V > "$nmap_data"
-    [[ $? -gt 0 ]] && error "config seems broken"
-    sort -t'#' -k3rn $nmap_data | awk -F'#' '!a[$1,$2,$4]++' | sort -V > _tmp
-    mv _tmp $nmap_data
-    rm -rf $CANDIDATES_FILE
-    for target in $(cat $nmap_data); do
-        dissect $target
-        echo "$IP:$PORT" >> $CANDIDATES_FILE
-        unset {IP,PORT,CONF,SVC}
-    done
-    sort -u -o $CANDIDATES_FILE $CANDIDATES_FILE
-    REQUIRED_ARG=$CANDIDATES_FILE
+
+init_workspace
+trap cleanUp EXIT
+
+# ---= ingest targets =---
+ingest_input "$INPUT_MODE" "$INPUT_VALUE"
+
+CANDIDATES="$(count_lines "$RAW_TARGETS_FILE")"
+if [[ "$CANDIDATES" -eq 0 ]]; then
+    printf '%bno targets found\n' "$EP" >&2
+    exit 1
 fi
 
-CANDIDATES_FILE=$REQUIRED_ARG
-CANDIDATES=$(wc -l "$CANDIDATES_FILE" 2>/dev/null | cut -d' ' -f1)
-[[ "$CANDIDATES" == "0" ]] && { printf "${EP}no targets found\n"; exit 1; }
-if [[ -n "$DO_HTTPX" ]] ; then
-    . $MODULE_PATH/httpx.sh
-    CANDIDATES_FILE="$TARGETS_FILE"
-    NUM_WS=$(wc -l "$TARGETS_FILE" | cut -d' ' -f1)
-    [[ "$NUM_WS" == "0" ]] && { printf "${EP}no target found\n"; exit 1; }
-fi
-
-for target in `cat $CANDIDATES_FILE 2>/dev/null`; do
-    rm -f $TMP_DIR/"tmp" 2>/dev/null
-    if [[ -n "$DO_CRAWL" ]] ; then
-        FILE_NAME=$(echo "$target" | tr ':' '_' | tr '/' '_')
-        mkdir -p "$WORK_DIR/crawl"
-        $KATANA -u "$target" -o $WORK_DIR/crawl/${FILE_NAME}_all_routes.txt -fr 'mailto:|\/static\/|\?|\*' -ef css,txt,md,png,jpeg,jpg,gif -jc -kf -s breadth-first -iqp -do
-        touch $TMP_DIR/"tmp"
-        while read -r line; do
-            echo "$line" | awk -F'/' 'BEGIN{OFS=FS} {NF=4; print}' | sed '/\.[a-zA-Z]*$/d' >> $TMP_DIR/"tmp"
-        done < $WORK_DIR/crawl/${FILE_NAME}_all_routes.txt
-        sort -u -V $TMP_DIR/"tmp" > $WORK_DIR/crawl/${FILE_NAME}_d0_routes.txt
-        TARGETS_FILE="$WORK_DIR/crawl/${FILE_NAME}_d0_routes.txt"
+# ---= web discovery pipeline (httpx + katana d0 crawl) =---
+if has_web_modules || ! has_net_modules; then
+    if [[ -n "$DO_HTTPX" ]]; then
+        run_module "httpx.sh"
+        if [[ "$DRY_RUN" == "true" && "$(count_lines "$WEB_TARGETS_FILE")" -eq 0 ]]; then
+            cp "$RAW_TARGETS_FILE" "$WEB_TARGETS_FILE"
+        fi
     else
-        echo $target >> $TARGETS_FILE
+        cp "$RAW_TARGETS_FILE" "$WEB_TARGETS_FILE"
     fi
-done
 
-if ! [[ -f "$TARGETS_FILE" ]]; then
-    printf "${EP}sanity check failed\n"; exit 1;
+    if [[ "$(count_lines "$WEB_TARGETS_FILE")" -eq 0 ]]; then
+        printf '%bno web targets found\n' "$EP"
+    elif [[ -n "$DO_CRAWL" ]]; then
+        if require_bin "$KATANA" "katana"; then
+            mkdir -p "$CRAWL_DIR"
+            crawl_merged="${CRAWL_DIR}/merged.txt"
+            : >"$crawl_merged"
+            SKIP_MODULE="false"
+            while IFS= read -r target; do
+                [[ -z "$target" ]] && continue
+                [[ "$SKIP_MODULE" == "true" ]] && break
+                crawl_slug="$(sanitize_filename "$target")"
+                all_routes="${CRAWL_DIR}/${crawl_slug}_all_routes.txt"
+                d0_routes="${CRAWL_DIR}/${crawl_slug}_d0_routes.txt"
+                katana_cmd=(
+                    "$KATANA" -u "$target" -o "$all_routes"
+                    -fr 'mailto:|/static/|\?|\*'
+                    -ef "css,txt,md,png,jpeg,jpg,gif"
+                    -jc -kf all -s breadth-first -iqp
+                )
+                [[ -n "${PROXY:-}" ]] && katana_cmd+=(-proxy "$PROXY")
+                [[ -n "${CUSTOM_HEADER:-}" ]] && katana_cmd+=(-H "$CUSTOM_HEADER")
+                run_cmd "${katana_cmd[@]}" || true
+
+                if [[ -s "$all_routes" ]]; then
+                    awk -F'/' 'BEGIN{OFS=FS} {if (NF>=4) NF=4; print}' "$all_routes" \
+                        | sed '/\.[a-zA-Z]*$/d' \
+                        | sort -u -V >"$d0_routes" || true
+                    cat "$d0_routes" >>"$crawl_merged"
+                else
+                    # Keep the original target so downstream web modules still have it
+                    printf '%s\n' "$target" >>"$crawl_merged"
+                fi
+            done <"$WEB_TARGETS_FILE"
+
+            sort -u -V -o "$crawl_merged" "$crawl_merged"
+            if [[ -s "$crawl_merged" ]]; then
+                WEB_TARGETS_FILE="$crawl_merged"
+                TARGETS_FILE="$WEB_TARGETS_FILE"
+            fi
+        fi
+    fi
 fi
 
-if [[ -n "$DO_CRAWL" ]]; then
-    touch "$WORK_DIR/crawl/merged.txt"
-    for file in "$WORK_DIR/crawl/"*_d0_routes.txt; do
-        cat "$file" >> "$WORK_DIR/crawl/merged.txt"
-    done
-    TARGETS_FILE="$WORK_DIR/crawl/merged.txt"
-fi
-
-cleanUp
+# ---= run selected modules =---
 run_modules
-cleanUp
 exit 0
-hope you find some nice bugs (:
