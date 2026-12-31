@@ -84,6 +84,7 @@ Overrides & Misc:
   - `ffuf/all.jsonl` & `virtual/all.jsonl` + per-target `.json`
   - `testssl/all.jsonl` + per-target `.json` / `.log`
   - `ssh-audit/all.jsonl` & `ssh-audit/policy_all.jsonl` + per-target `.txt` / `.json`
+- **Nuclei Scanning (`-eu`)**: Runs a fast, engagement-safe default profile (`-type http -as`, `-severity low,medium,high,critical`, `-etags dos,fuzz,intrusive`, `-bulk-size 25`, `-no-interactsh`). Tune or clear `NUCLEI_SEVERITY`, `NUCLEI_EXCLUDE_TAGS`, `NUCLEI_BULK_SIZE`, and `NUCLEI_EXTRA_OPTS` in `config.sh` for a full unfiltered sweep.
 - **TLS Auditing (`-el`)**: Uses a fast default `testssl.sh` profile (`-p -s -S -P -U` with 10s connect/OpenSSL timeouts and IANA cipher names). Add `-E` to `TESTSSL_EXTRA_OPTS` in `config.sh` if you need an exhaustive per-protocol cipher list.
 - **SSH Compliance (`-eh`)**: Evaluates every target against the bundled BSI TR-02102-4 baseline policy (`misc/bsi-tr-02102-4.pol`) by default. Override with `--ssh-policy <custom.pol|builtin-name|none>`.
 - **Interrupts (`Ctrl-C`)**: Press `Ctrl-C` once to skip the remainder of the current module; press `Ctrl-C` twice within 2 seconds to cleanly abort and clean up temporary files.

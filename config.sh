@@ -46,7 +46,14 @@ WHATWEB_LEVEL=3
 # ---= nuclei =---
 NUCLEI_TEMPLATES="${HOME}/tools/nuclei-templates"
 NUCLEI_CONCURRENCY=25
+NUCLEI_BULK_SIZE=25
 NUCLEI_TIMEOUT=5
+# Fast, engagement-safe defaults (HTTP-only, Wappalyzer tech-matched automatic scan,
+# excluding info duplication and DoS/fuzz/intrusive templates). Clear any of these in a
+# custom config for a full unfiltered template sweep.
+NUCLEI_SEVERITY="low,medium,high,critical"
+NUCLEI_EXCLUDE_TAGS="dos,fuzz,intrusive"
+NUCLEI_EXTRA_OPTS="-type http -as"
 
 # ---= ffuf / virtual hosts =---
 WORDLIST="${SCRIPTPATH}/misc/vide.list"

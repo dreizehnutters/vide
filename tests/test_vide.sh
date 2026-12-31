@@ -282,7 +282,11 @@ GOWITNESS_THREADS=4
 WHATWEB_LEVEL=1
 NUCLEI_TEMPLATES=""
 NUCLEI_CONCURRENCY=10
+NUCLEI_BULK_SIZE=15
 NUCLEI_TIMEOUT=5
+NUCLEI_SEVERITY="low,medium,high,critical"
+NUCLEI_EXCLUDE_TAGS="dos,fuzz,intrusive"
+NUCLEI_EXTRA_OPTS="-type http -as"
 WORDLIST="${REPO_ROOT}/misc/vide.list"
 VWORDLIST="${REPO_ROOT}/misc/virtual.list"
 FFUF_METHODS="GET"
@@ -394,6 +398,10 @@ assert_file_contains "whatweb wrote merged all.jsonl" "${RUN_DIR}/whatweb/all.js
 
 NUCLEI_CALLS="$(grep -c '^nuclei ' "$TRACE_LOG" || true)"
 assert_eq "nuclei ran once with -l instead of looping per target" "1" "$NUCLEI_CALLS"
+assert_file_contains "nuclei uses configured -bulk-size" "$TRACE_LOG" "-bulk-size 15"
+assert_file_contains "nuclei applies default severity filter" "$TRACE_LOG" "-severity low,medium,high,critical"
+assert_file_contains "nuclei applies default exclude tags" "$TRACE_LOG" "-etags dos,fuzz,intrusive"
+assert_file_contains "nuclei passes NUCLEI_EXTRA_OPTS" "$TRACE_LOG" "-type http -as"
 assert_file_contains "nuclei passed -jle for JSONL export" "$TRACE_LOG" "-jle ${RUN_DIR}/nuclei/findings.jsonl"
 assert_file_contains "nuclei wrote findings.jsonl" "${RUN_DIR}/nuclei/findings.jsonl" '"template-id":"stub-check"'
 assert_file_contains "nuclei wrote findings.txt" "${RUN_DIR}/nuclei/findings.txt" "[info] stub finding"

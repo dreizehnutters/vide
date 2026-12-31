@@ -18,7 +18,7 @@ nuclei_cmd=(
     "$NUCLEI" -l "$nuclei_targets"
     -no-interactsh -irr -stats
     -concurrency "${NUCLEI_CONCURRENCY:-25}"
-    -bulk-size 1 -nmhe
+    -bulk-size "${NUCLEI_BULK_SIZE:-25}" -nmhe
     -timeout "${NUCLEI_TIMEOUT:-5}"
     -ss host-spray -no-stdin
     -o "$nuclei_txt"
@@ -31,6 +31,12 @@ nuclei_cmd=(
 if [[ -n "${NUCLEI_TEMPLATES:-}" && -d "$NUCLEI_TEMPLATES" ]]; then
     nuclei_cmd+=(-templates "$NUCLEI_TEMPLATES")
 fi
+[[ -n "${NUCLEI_SEVERITY:-}" ]] && nuclei_cmd+=(-severity "$NUCLEI_SEVERITY")
+[[ -n "${NUCLEI_EXCLUDE_TAGS:-}" ]] && nuclei_cmd+=(-etags "$NUCLEI_EXCLUDE_TAGS")
+if [[ -n "${NUCLEI_EXTRA_OPTS:-}" ]]; then
+    read -r -a nuclei_extra <<<"$NUCLEI_EXTRA_OPTS"
+    nuclei_cmd+=("${nuclei_extra[@]}")
+fi
 [[ -n "${RATE_LIMIT:-}" ]] && nuclei_cmd+=(-rate-limit "$RATE_LIMIT")
 [[ -n "${CUSTOM_HEADER:-}" ]] && nuclei_cmd+=(-H "$CUSTOM_HEADER")
 [[ -n "${PROXY:-}" ]] && nuclei_cmd+=(-proxy "$PROXY")
@@ -39,6 +45,6 @@ TARGET="${NUM_WS} targets (${nuclei_targets})"
 l2 "nuclei scan on"
 run_cmd "${nuclei_cmd[@]}" || true
 
-unset nuclei_cmd nuclei_targets nuclei_txt nuclei_jsonl TARGET
+unset nuclei_cmd nuclei_extra nuclei_targets nuclei_txt nuclei_jsonl TARGET
 # epilog
 COUNTER=1
