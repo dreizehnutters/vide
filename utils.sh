@@ -591,6 +591,48 @@ function l2() {
     printf "\t${YL}[%s/%s] ${RST}${BD}%s${RST} %s\n" "$COUNTER" "${NUM_WS:-0}" "${1:-}" "${TARGET:-}"
 }
 
+function detect_starttls_proto() {
+    local port="$1"
+    local svc="${2:-}"
+    local tunnel="${3:-}"
+    # Implicit/direct TLS never uses --starttls
+    if [[ "$tunnel" == "ssl" ]]; then
+        return 0
+    fi
+    case "${svc,,}" in
+        https*|smtps*|imaps*|pop3s*|ldaps*|ftps*|sips*|*ssl*|*tls*)
+            return 0
+            ;;
+        smtp*|submission*) printf 'smtp'; return 0 ;;
+        pop3*)             printf 'pop3'; return 0 ;;
+        imap*)             printf 'imap'; return 0 ;;
+        ftp*)              printf 'ftp'; return 0 ;;
+        ldap*)             printf 'ldap'; return 0 ;;
+        postgres*)         printf 'postgres'; return 0 ;;
+        mysql*)            printf 'mysql'; return 0 ;;
+        xmpp-server*)      printf 'xmpp-server'; return 0 ;;
+        xmpp*)             printf 'xmpp'; return 0 ;;
+        nntp*)             printf 'nntp'; return 0 ;;
+        lmtp*)             printf 'lmtp'; return 0 ;;
+        sieve*)            printf 'sieve'; return 0 ;;
+        irc*)              printf 'irc'; return 0 ;;
+    esac
+    case "$port" in
+        21)      printf 'ftp' ;;
+        24)      printf 'lmtp' ;;
+        25|587)  printf 'smtp' ;;
+        110)     printf 'pop3' ;;
+        119)     printf 'nntp' ;;
+        143)     printf 'imap' ;;
+        389)     printf 'ldap' ;;
+        3306)    printf 'mysql' ;;
+        4190)    printf 'sieve' ;;
+        5222)    printf 'xmpp' ;;
+        5269)    printf 'xmpp-server' ;;
+        5432)    printf 'postgres' ;;
+    esac
+}
+
 function is_tls_service() {
     local port="$1"
     local svc="$2"
@@ -685,7 +727,7 @@ function parse_nmap_xml_files() {
     : >"$TLS_TARGETS_FILE"
     : >"$SSH_TARGETS_FILE"
 
-    local line host port conf svc proto tunnel addr hp
+    local line host port conf svc proto tunnel addr hp st_proto
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
         IFS='#' read -r host port conf svc proto tunnel addr <<<"$line"
@@ -703,7 +745,12 @@ function parse_nmap_xml_files() {
             hp="$(format_host_port "$host" "$port")"
             printf '%s\n' "$hp" >>"$RAW_TARGETS_FILE"
             if is_tls_service "$port" "$svc" "$tunnel"; then
-                printf '%s\n' "$hp" >>"$TLS_TARGETS_FILE"
+                st_proto="$(detect_starttls_proto "$port" "$svc" "$tunnel")"
+                if [[ -n "$st_proto" ]]; then
+                    printf -- '--starttls %s %s\n' "$st_proto" "$hp" >>"$TLS_TARGETS_FILE"
+                else
+                    printf '%s\n' "$hp" >>"$TLS_TARGETS_FILE"
+                fi
             fi
             if is_ssh_service "$port" "$svc"; then
                 printf '%s\n' "$hp" >>"$SSH_TARGETS_FILE"

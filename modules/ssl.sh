@@ -17,11 +17,22 @@ while IFS= read -r TARGET; do
     [[ -z "$TARGET" || "$TARGET" == \#* ]] && continue
     [[ "$SKIP_MODULE" == "true" ]] && break
 
-    parse "$TARGET"
+    # Accept both raw host:port and `nex tls` / `testssl.sh --file` lines (`--starttls <proto> host:port`)
+    starttls_proto=""
+    target_raw="$TARGET"
+    if [[ "$target_raw" =~ ^--starttls[[:space:]]+([^[:space:]]+)[[:space:]]+(.+)$ ]]; then
+        starttls_proto="${BASH_REMATCH[1]}"
+        target_raw="${BASH_REMATCH[2]}"
+    fi
+
+    parse "$target_raw"
     [[ "$PORT" -eq 0 ]] && PORT=443
+    if [[ -z "$starttls_proto" ]]; then
+        starttls_proto="$(detect_starttls_proto "$PORT" "" "")"
+    fi
     scan_host="$(strip_brackets "$IP")"
     target_spec="$(format_host_port "$scan_host" "$PORT")"
-    host_slug="$(sanitize_filename "${scan_host}_${PORT}")"
+    host_slug="$(sanitize_filename "${scan_host}_${PORT}${starttls_proto:+_${starttls_proto}}")"
     target_tmp="${TESTSSL_TMP}/${host_slug}"
     mkdir -p "$target_tmp"
 
@@ -34,8 +45,15 @@ while IFS= read -r TARGET; do
         [[ "$has_v6" == "false" ]] && target_opts=(-6 "${target_opts[@]}")
         unset has_v6
     fi
+    if [[ -n "$starttls_proto" ]]; then
+        target_opts+=(--starttls "$starttls_proto")
+    fi
 
-    l2 "testssl.sh scan (${target_spec})"
+    if [[ -n "$starttls_proto" ]]; then
+        l2 "testssl.sh scan (--starttls ${starttls_proto} ${target_spec})"
+    else
+        l2 "testssl.sh scan (${target_spec})"
+    fi
 
     run_cmd "$TESTSSL" "${target_opts[@]}" \
         --logfile "${target_tmp}/${host_slug}.log" \
@@ -52,6 +70,7 @@ while IFS= read -r TARGET; do
             target_spec="$(format_host_port "$mapped_ip" "$PORT")"
             target_opts=("${testssl_extra[@]}")
             is_ipv6 "$mapped_ip" && target_opts=(-6 "${target_opts[@]}")
+            [[ -n "$starttls_proto" ]] && target_opts+=(--starttls "$starttls_proto")
             run_cmd "$TESTSSL" "${target_opts[@]}" \
                 --logfile "${target_tmp}/${host_slug}.log" \
                 -oJ "${target_tmp}/${host_slug}.json" \
@@ -87,7 +106,7 @@ while IFS= read -r TARGET; do
 
     rm -rf "$target_tmp"
     ((COUNTER++))
-    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL scan_host target_spec target_opts host_slug target_tmp json_files jf sev
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL starttls_proto target_raw scan_host target_spec target_opts host_slug target_tmp json_files jf sev
 done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | sort -V)
 
 if [[ "${DRY_RUN:-false}" != "true" ]]; then

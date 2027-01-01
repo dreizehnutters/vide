@@ -538,5 +538,51 @@ assert_not_contains "httpx drops plain HTTP 400 on live HTTPS port" "$(cat "${RE
 assert_not_contains "byp4xx skips path-less root URLs" "$(cat "$TRACE_LOG")" "byp4xx "
 assert_file_contains "virtual.sh honors --vhost-domain" "$TRACE_LOG" "-H Host: FUZZ.limen.internal"
 
+# ---= 10. Regression tests: STARTTLS auto-detection from XML and piped `nex tls` lines =---
+ST_XML="${TEST_TMP}/starttls.xml"
+cat >"$ST_XML" <<'EOF'
+<?xml version="1.0"?>
+<nmaprun>
+  <host>
+    <address addr="10.111.221.46" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="25">
+        <state state="open"/>
+        <service name="smtp" conf="10"/>
+      </port>
+      <port protocol="tcp" portid="465">
+        <state state="open"/>
+        <service name="smtp" tunnel="ssl" conf="10"/>
+      </port>
+    </ports>
+  </host>
+  <host>
+    <address addr="fd00:111:221::48" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="5432">
+        <state state="open"/>
+        <service name="postgresql" conf="10"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
+EOF
+
+: >"$TRACE_LOG"
+OUT_ST1="${TEST_TMP}/out_st1"
+"${REPO_ROOT}/vide.sh" "$ST_XML" -el -c "$STUB_CONFIG" -o "$OUT_ST1" >/dev/null 2>&1
+assert_file_contains "XML STARTTLS adds --starttls smtp on port 25" "$TRACE_LOG" "--starttls smtp"
+assert_file_contains "XML STARTTLS adds -6 --starttls postgres on IPv6 5432" "$TRACE_LOG" "testssl.sh -6 "
+assert_file_contains "XML STARTTLS passes postgres protocol for 5432" "$TRACE_LOG" "--starttls postgres"
+assert_not_contains "Implicit TLS (tunnel=ssl on 465) omits --starttls" "$(grep '10.111.221.46:465' "$TRACE_LOG" || true)" "--starttls"
+
+: >"$TRACE_LOG"
+OUT_ST2="${TEST_TMP}/out_st2"
+printf -- '--starttls smtp 10.111.221.46:25\n--starttls ldap 10.111.221.10:389\n--starttls postgres [fd00:111:221::48]:5432\n10.111.220.10:443\n' \
+    | "${REPO_ROOT}/vide.sh" -el -c "$STUB_CONFIG" -o "$OUT_ST2" >/dev/null 2>&1
+assert_file_contains "piped nex tls preserves --starttls ldap" "$TRACE_LOG" "--starttls ldap"
+assert_file_contains "piped nex tls preserves --starttls postgres with -6" "$TRACE_LOG" "--starttls postgres"
+assert_not_contains "piped direct TLS 443 omits --starttls" "$(grep '10.111.220.10:443' "$TRACE_LOG" || true)" "--starttls"
+
 printf '\n=== Test Summary: %d passed, %d failed ===\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]
