@@ -72,6 +72,8 @@ while [[ $# -gt 0 ]]; do
         -en) DO_NMAP="true" ;;
         -el) DO_TESTSSL="true" ;;
         -eh) DO_SSHAUDIT="true" ;;
+        -eg|--snmp) DO_SNMP="true" ;;
+        -eN|--net-nuclei) DO_NUCLEI_NET="true" ;;
         --force) FORCE_EXEC="true" ;;
         --dry-run) DRY_RUN="true" ;;
         --no-banner) CLI_NO_BANNER="true" ;;
@@ -226,7 +228,9 @@ trap cleanUp EXIT
 ingest_input "$INPUT_MODE" "$INPUT_VALUE"
 
 CANDIDATES="$(count_lines "$RAW_TARGETS_FILE")"
-if [[ "$CANDIDATES" -eq 0 ]]; then
+SNMP_CANDIDATES=0
+[[ -f "${SNMP_TARGETS_FILE:-}" ]] && SNMP_CANDIDATES="$(count_lines "$SNMP_TARGETS_FILE")"
+if [[ "$CANDIDATES" -eq 0 && "$SNMP_CANDIDATES" -eq 0 ]]; then
     printf '%bno targets found\n' "$EP" >&2
     exit 1
 fi

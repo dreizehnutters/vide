@@ -57,6 +57,8 @@ Network / Service Modules:
     -en                        Enable nmap NSE script scans (opt-in)
     -el                        Enable testssl.sh scans (opt-in; log + JSON + JSONL)
     -eh                        Enable ssh-audit scans w/ BSI TR-02102-4 policy (opt-in; txt + JSON + JSONL)
+    -eg|--snmp                 Enable SNMP community + sys/route triage (onesixtyone + snmpwalk; txt + JSONL)
+    -eN|--net-nuclei           Enable nuclei network/infra pass on non-HTTP TCP targets (txt + JSONL)
     --force                    Run nmap NSE even when XML service confidence <= 3
     --ssh-policy <path|name>   Override ssh-audit policy file/name (or 'none' to disable)
 

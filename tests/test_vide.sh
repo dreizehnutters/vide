@@ -251,6 +251,27 @@ fi
 exit 0
 STUB
 
+make_stub onesixtyone <<'STUB'
+host="${@: -1}"
+printf '%s [public] Linux fw01 6.1.0\n' "$host"
+STUB
+
+make_stub snmpwalk <<'STUB'
+oid="${@: -1}"
+case "$oid" in
+    1.3.6.1.2.1.1)
+        printf 'SNMPv2-MIB::sysDescr.0 = STRING: Linux fw01 6.1.0\n'
+        printf 'SNMPv2-MIB::sysLocation.0 = STRING: DMZ Gateway Rack 1\n'
+        ;;
+    1.3.6.1.2.1.4.20)
+        printf 'IP-MIB::ipAdEntAddr.10.111.220.254 = IpAddress: 10.111.220.254\n'
+        ;;
+    1.3.6.1.2.1.4.21)
+        printf 'RFC1213-MIB::ipRouteDest.10.111.221.0 = IpAddress: 10.111.221.0\n'
+        ;;
+esac
+STUB
+
 STUB_CONFIG="${TEST_TMP}/stub_config.sh"
 cat >"$STUB_CONFIG" <<EOF
 NMAP="${STUB_DIR}/nmap"
@@ -260,6 +281,8 @@ WW="${STUB_DIR}/whatweb"
 SMBMAP=""
 NMBLOOKUP=""
 ENUM4LINUX=""
+ONESIXTYONE="${STUB_DIR}/onesixtyone"
+SNMPWALK="${STUB_DIR}/snmpwalk"
 FFUF="${STUB_DIR}/ffuf"
 BYP4="${STUB_DIR}/byp4xx"
 SUBJS="${STUB_DIR}/subjs"
@@ -287,6 +310,9 @@ NUCLEI_TIMEOUT=5
 NUCLEI_SEVERITY="low,medium,high,critical"
 NUCLEI_EXCLUDE_TAGS="dos,fuzz,intrusive"
 NUCLEI_EXTRA_OPTS="-type http -as"
+NUCLEI_NET_EXTRA_OPTS="-type network"
+SNMP_COMMUNITIES="public,private"
+SNMP_TIMEOUT=3
 WORDLIST="${REPO_ROOT}/misc/vide.list"
 VWORDLIST="${REPO_ROOT}/misc/virtual.list"
 FFUF_METHODS="GET"
@@ -583,6 +609,85 @@ printf -- '--starttls smtp 10.111.221.46:25\n--starttls ldap 10.111.221.10:389\n
 assert_file_contains "piped nex tls preserves --starttls ldap" "$TRACE_LOG" "--starttls ldap"
 assert_file_contains "piped nex tls preserves --starttls postgres with -6" "$TRACE_LOG" "--starttls postgres"
 assert_not_contains "piped direct TLS 443 omits --starttls" "$(grep '10.111.220.10:443' "$TRACE_LOG" || true)" "--starttls"
+
+# ---= 11. Regression tests: SNMP triage (-eg) and Nuclei network pass (-eN) =---
+SNMP_ONLY_XML="${TEST_TMP}/snmp_only.xml"
+cat >"$SNMP_ONLY_XML" <<'EOF'
+<?xml version="1.0"?>
+<nmaprun>
+  <host>
+    <address addr="10.111.220.254" addrtype="ipv4"/>
+    <ports>
+      <port protocol="udp" portid="161">
+        <state state="open"/>
+        <service name="snmp" conf="10"/>
+      </port>
+      <port protocol="udp" portid="53">
+        <state state="open"/>
+        <service name="domain" conf="10"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
+EOF
+
+: >"$TRACE_LOG"
+OUT_SNMP="${TEST_TMP}/out_snmp"
+"${REPO_ROOT}/vide.sh" "$SNMP_ONLY_XML" -eg -c "$STUB_CONFIG" -o "$OUT_SNMP" >/dev/null 2>&1
+SNMP_RUN="$(find "$OUT_SNMP" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+assert_file_contains "UDP-only XML runs onesixtyone on 10.111.220.254" "$TRACE_LOG" "onesixtyone -c"
+assert_file_contains "snmpwalk queries system OID (1.3.6.1.2.1.1)" "$TRACE_LOG" "1.3.6.1.2.1.1"
+assert_file_contains "snmpwalk queries ipAddrTable (1.3.6.1.2.1.4.20)" "$TRACE_LOG" "1.3.6.1.2.1.4.20"
+assert_file_contains "snmpwalk queries ipRouteTable (1.3.6.1.2.1.4.21)" "$TRACE_LOG" "1.3.6.1.2.1.4.21"
+assert_not_contains "snmp module skips non-SNMP UDP port 53" "$(grep '^snmpwalk ' "$TRACE_LOG" || true)" ":53 "
+assert_file_contains "snmp/all.jsonl records matched community" "${SNMP_RUN}/snmp/all.jsonl" '"community":"public"'
+assert_file_contains "snmp/all.jsonl records sys_descr" "${SNMP_RUN}/snmp/all.jsonl" '"sys_descr":"Linux fw01 6.1.0"'
+assert_file_contains "run_meta.json records snmp module" "${SNMP_RUN}/run_meta.json" '"snmp"'
+
+# 11b. Nuclei network pass (-eN) paired with web (-eu): excludes live HTTP/80, scans Redis/6379
+NET_XML="${TEST_TMP}/net_mixed.xml"
+cat >"$NET_XML" <<'EOF'
+<?xml version="1.0"?>
+<nmaprun>
+  <host>
+    <address addr="10.111.221.40" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="80">
+        <state state="open"/>
+        <service name="http" conf="10"/>
+      </port>
+      <port protocol="tcp" portid="6379">
+        <state state="open"/>
+        <service name="redis" conf="10"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
+EOF
+
+make_stub httpx <<'STUB'
+out=""
+while [[ $# -gt 0 ]]; do
+    [[ "$1" == "-o" ]] && { out="$2"; shift; }
+    shift
+done
+if [[ -n "$out" ]]; then
+    cat >"$out" <<'JSON'
+{"url":"http://10.111.221.40:80","input":"10.111.221.40:80","status_code":200,"title":"Web","failed":false}
+JSON
+fi
+STUB
+
+: >"$TRACE_LOG"
+OUT_NET="${TEST_TMP}/out_net"
+"${REPO_ROOT}/vide.sh" "$NET_XML" -eu -eN -c "$STUB_CONFIG" -o "$OUT_NET" >/dev/null 2>&1
+NET_RUN="$(find "$OUT_NET" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+assert_file_contains "nuclei_net writes non-HTTP Redis target to net_targets.txt" "${NET_RUN}/nuclei/net_targets.txt" "10.111.221.40:6379"
+assert_not_contains "nuclei_net deduplicates live HTTP port 80" "$(cat "${NET_RUN}/nuclei/net_targets.txt")" "10.111.221.40:80"
+assert_file_contains "nuclei_net invokes nuclei with -type network" "$TRACE_LOG" "-type network"
+assert_file_contains "nuclei_net writes net_findings.jsonl" "${NET_RUN}/nuclei/net_findings.jsonl" '"template-id":"stub-check"'
+assert_file_contains "nuclei_net writes net_findings.txt" "${NET_RUN}/nuclei/net_findings.txt" "[info] stub finding"
+assert_file_contains "run_meta.json records nuclei_net module" "${NET_RUN}/run_meta.json" '"nuclei_net"'
 
 printf '\n=== Test Summary: %d passed, %d failed ===\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]

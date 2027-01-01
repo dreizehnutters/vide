@@ -22,6 +22,8 @@ KATANA=""
 GOWITNESS=""
 TESTSSL=""
 SSHAUDIT=""
+ONESIXTYONE=""
+SNMPWALK=""
 
 # ---= general =---
 VERSION="2.3"
@@ -58,6 +60,7 @@ NUCLEI_TIMEOUT=5
 NUCLEI_SEVERITY="low,medium,high,critical"
 NUCLEI_EXCLUDE_TAGS="dos,fuzz,intrusive"
 NUCLEI_EXTRA_OPTS="-type http -as"
+NUCLEI_NET_EXTRA_OPTS="-type network"
 
 # ---= ffuf / virtual hosts =---
 WORDLIST="${SCRIPTPATH}/misc/vide.list"
@@ -76,3 +79,7 @@ TESTSSL_EXTRA_OPTS="--connect-timeout 10 --openssl-timeout 10 -p -s -S -P -U --w
 # or pass a built-in ssh-audit policy name / custom .pol file path (or use --ssh-policy).
 SSHAUDIT_POLICY="${SCRIPTPATH}/misc/bsi-tr-02102-4.pol"
 SSHAUDIT_CONFIG=""
+
+# ---= SNMP (onesixtyone + snmpwalk) =---
+SNMP_COMMUNITIES="public,private"
+SNMP_TIMEOUT=3

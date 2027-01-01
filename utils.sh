@@ -151,6 +151,8 @@ function resolve_all_bins() {
     resolve_bin GOWITNESS gowitness
     resolve_bin TESTSSL testssl.sh "${HOME}/tools/testssl.sh/testssl.sh" "/usr/bin/testssl"
     resolve_bin SSHAUDIT ssh-audit
+    resolve_bin ONESIXTYONE onesixtyone
+    resolve_bin SNMPWALK snmpwalk
 }
 
 function verify_install() {
@@ -195,6 +197,8 @@ function verify_install() {
         "enum4linux-ng:ENUM4LINUX"
         "testssl.sh:TESTSSL"
         "ssh-audit:SSHAUDIT"
+        "onesixtyone:ONESIXTYONE"
+        "snmpwalk:SNMPWALK"
     )
     for entry in "${bins[@]}"; do
         label="${entry%%:*}"
@@ -248,6 +252,7 @@ function init_workspace() {
     HOST_IP_MAP_FILE="${TMP_DIR}/host_to_ip.tsv"
     TLS_TARGETS_FILE="${TMP_DIR}/tls_targets.txt"
     SSH_TARGETS_FILE="${TMP_DIR}/ssh_targets.txt"
+    SNMP_TARGETS_FILE="${TMP_DIR}/snmp_targets.txt"
     WS_FILE="${WORK_DIR}/vide_targets.txt"
     WEB_TARGETS_FILE="$WS_FILE"
     TARGETS_FILE="$WEB_TARGETS_FILE"
@@ -272,6 +277,7 @@ function init_workspace() {
     TESTSSL_TMP="${TMP_DIR}/testssl"
     TESTSSL_ERRORS="${WORK_DIR}/error_on_testssl_scan.txt"
     SSHAUDIT_DIR="${WORK_DIR}/ssh-audit"
+    SNMP_DIR="${WORK_DIR}/snmp"
     CRAWL_DIR="${WORK_DIR}/crawl"
     METHODS="${TMP_DIR}/methods.txt"
 
@@ -290,6 +296,8 @@ function init_workspace() {
     [[ -n "${DO_SUBJS:-}" ]] && mkdir -p "$SUBJS_DIR"
     [[ -n "${DO_TESTSSL:-}" ]] && { mkdir -p "$TESTSSL_DIR"; : >"$TESTSSL_ERRORS"; }
     [[ -n "${DO_SSHAUDIT:-}" ]] && mkdir -p "$SSHAUDIT_DIR"
+    [[ -n "${DO_SNMP:-}" ]] && mkdir -p "$SNMP_DIR"
+    [[ -n "${DO_NUCLEI_NET:-}" ]] && mkdir -p "$NUCLEI_DIR"
 
     printf "${QP}working dir -> '${IL}%s${RST}'\n" "$WORK_DIR"
 }
@@ -321,6 +329,8 @@ function write_run_meta() {
     [[ -n "${DO_NMAP:-}" ]] && enabled_mods+=("nmap")
     [[ -n "${DO_TESTSSL:-}" ]] && enabled_mods+=("ssl")
     [[ -n "${DO_SSHAUDIT:-}" ]] && enabled_mods+=("ssh")
+    [[ -n "${DO_SNMP:-}" ]] && enabled_mods+=("snmp")
+    [[ -n "${DO_NUCLEI_NET:-}" ]] && enabled_mods+=("nuclei_net")
 
     local raw_cnt web_cnt http_cnt https_cnt
     raw_cnt="$(count_lines "$RAW_TARGETS_FILE")"
@@ -397,6 +407,8 @@ ${IN}Network / Service Modules:${RST}
     -en                        Enable ${UL}nmap${RST} NSE script scans (opt-in)
     -el                        Enable ${UL}testssl.sh${RST} scans (opt-in; log + JSON + JSONL)
     -eh                        Enable ${UL}ssh-audit${RST} scans w/ BSI TR-02102-4 policy (opt-in; txt + JSON + JSONL)
+    -eg|--snmp                 Enable ${UL}SNMP${RST} community + sys/route triage (onesixtyone + snmpwalk; txt + JSONL)
+    -eN|--net-nuclei           Enable ${UL}nuclei${RST} network/infra pass on non-HTTP TCP targets (txt + JSONL)
     --force                    Run nmap NSE even when XML service confidence <= 3
     --ssh-policy <path|name>   Override ssh-audit policy file/name (or 'none' to disable)
 
@@ -662,6 +674,13 @@ function is_ssh_service() {
     return 1
 }
 
+function is_snmp_service() {
+    local port="$1"
+    local svc="$2"
+    local proto="$3"
+    [[ "$proto" == "udp" && ( "$port" == "161" || "${svc,,}" == *snmp* ) ]]
+}
+
 function parse_nmap_xml_files() {
     local -a xml_files=("$@")
     if ! require_bin "$XMLS" "xmlstarlet"; then
@@ -726,6 +745,7 @@ function parse_nmap_xml_files() {
     : >"$HOST_IP_MAP_FILE"
     : >"$TLS_TARGETS_FILE"
     : >"$SSH_TARGETS_FILE"
+    : >"$SNMP_TARGETS_FILE"
 
     local line host port conf svc proto tunnel addr hp st_proto
     while IFS= read -r line; do
@@ -740,7 +760,7 @@ function parse_nmap_xml_files() {
 
         printf '%s#%s#%s#%s#%s#%s\n' "$host" "$port" "$conf" "$svc" "$proto" "$tunnel" >>"$NMAP_META_FILE"
 
-        # Exclude UDP ports from TCP/HTTP target lists (UDP stays in NMAP_META_FILE for -en)
+        # Exclude UDP ports from TCP/HTTP target lists (UDP stays in NMAP_META_FILE / SNMP_TARGETS_FILE)
         if [[ "$proto" == "tcp" ]]; then
             hp="$(format_host_port "$host" "$port")"
             printf '%s\n' "$hp" >>"$RAW_TARGETS_FILE"
@@ -755,6 +775,9 @@ function parse_nmap_xml_files() {
             if is_ssh_service "$port" "$svc"; then
                 printf '%s\n' "$hp" >>"$SSH_TARGETS_FILE"
             fi
+        elif is_snmp_service "$port" "$svc" "$proto"; then
+            hp="$(format_host_port "$host" "$port")"
+            printf '%s\n' "$hp" >>"$SNMP_TARGETS_FILE"
         fi
     done <"$dedup_parsed"
 
@@ -762,6 +785,7 @@ function parse_nmap_xml_files() {
     sort -u -o "$HOST_IP_MAP_FILE" "$HOST_IP_MAP_FILE"
     sort -u -V -o "$TLS_TARGETS_FILE" "$TLS_TARGETS_FILE"
     sort -u -V -o "$SSH_TARGETS_FILE" "$SSH_TARGETS_FILE"
+    sort -u -V -o "$SNMP_TARGETS_FILE" "$SNMP_TARGETS_FILE"
 }
 
 function ingest_input() {
@@ -813,7 +837,7 @@ function has_web_modules() {
 }
 
 function has_net_modules() {
-    [[ -n "${DO_NMAP:-}" || -n "${DO_TESTSSL:-}" || -n "${DO_SSHAUDIT:-}" ]]
+    [[ -n "${DO_NMAP:-}" || -n "${DO_TESTSSL:-}" || -n "${DO_SSHAUDIT:-}" || -n "${DO_SNMP:-}" || -n "${DO_NUCLEI_NET:-}" ]]
 }
 
 function count_lines() {
@@ -858,10 +882,12 @@ function exec_modules() {
     fi
 
     if has_net_modules; then
-        if [[ "$net_count" -eq 0 ]]; then
+        local snmp_count=0
+        [[ -f "${SNMP_TARGETS_FILE:-}" ]] && snmp_count="$(count_lines "$SNMP_TARGETS_FILE")"
+        if [[ "$net_count" -eq 0 && "$snmp_count" -eq 0 ]]; then
             printf '%bno network targets to work on\n' "$EP"
         else
-            printf "${OP}working on ${LI}%s${RST} network targets${RST}\n" "$net_count"
+            printf "${OP}working on ${LI}%s${RST} network targets${RST}\n" "$(( net_count + snmp_count ))"
             if [[ -n "${DO_NMAP:-}" ]]; then
                 if [[ "${HAS_NMAP_META:-false}" == "true" ]]; then
                     TARGETS_FILE="$NMAP_META_FILE"
@@ -900,6 +926,12 @@ function exec_modules() {
                     NUM_WS="$net_count"
                     run_module "ssh.sh"
                 fi
+            fi
+            if [[ -n "${DO_SNMP:-}" ]]; then
+                run_module "snmp.sh"
+            fi
+            if [[ -n "${DO_NUCLEI_NET:-}" ]]; then
+                run_module "nuclei_net.sh"
             fi
         fi
     fi
