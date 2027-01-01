@@ -85,7 +85,7 @@ Overrides & Misc:
   - `screenshots/gowitness.jsonl` + `screenshots/gowitness.sqlite3` (`gowitness` v3)
   - `nuclei/findings.jsonl` (with raw request/response `-irr`) + `nuclei/findings.txt`
   - `whatweb/all.jsonl` + `brief_all.log` / `deep_all.log`
-  - `ffuf/all.jsonl` & `virtual/all.jsonl` + per-target `.json`
+  - `ffuf/hits.txt` & `virtual/hits.txt` (grep-friendly TSV) + `all.jsonl` + per-target `.json`
   - `testssl/all.jsonl` + per-target `.json` / `.log`
   - `ssh-audit/all.jsonl` & `ssh-audit/policy_all.jsonl` + per-target `.txt` / `.json`
 - **Nuclei Scanning (`-eu`)**: Runs a fast, engagement-safe default profile (`-type http -as`, `-severity low,medium,high,critical`, `-etags dos,fuzz,intrusive`, `-bulk-size 25`, `-no-interactsh`). Tune or clear `NUCLEI_SEVERITY`, `NUCLEI_EXCLUDE_TAGS`, `NUCLEI_BULK_SIZE`, and `NUCLEI_EXTRA_OPTS` in `config.sh` for a full unfiltered sweep.

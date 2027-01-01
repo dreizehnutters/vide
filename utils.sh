@@ -423,13 +423,13 @@ function write_run_summary() {
     if [[ -n "${DO_FFUF:-}" ]]; then
         local ffuf_cnt
         ffuf_cnt="$(count_lines "${FFUF_DIR}/all.jsonl")"
-        lines+=("ffuf hits: ${ffuf_cnt} (ffuf/all.jsonl)")
+        lines+=("ffuf hits: ${ffuf_cnt} (ffuf/hits.txt)")
     fi
 
     if [[ -n "${DO_VIRTUAL:-}" ]]; then
         local vhost_cnt
         vhost_cnt="$(count_lines "${VIRTUAL_DIR}/all.jsonl")"
-        lines+=("Vhosts:    ${vhost_cnt} hits (virtual/all.jsonl)")
+        lines+=("Vhosts:    ${vhost_cnt} hits (virtual/hits.txt)")
     fi
 
     if [[ -n "${DO_NUCLEI:-}" ]]; then

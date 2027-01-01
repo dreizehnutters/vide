@@ -45,9 +45,15 @@ done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | so
 
 if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
     : >"${FFUF_DIR}/all.jsonl"
+    : >"${FFUF_DIR}/hits.txt"
     while IFS= read -r -d '' jf; do
         append_json_to_jsonl "$jf" "${FFUF_DIR}/all.jsonl" '.results[]?'
     done < <(find "$FFUF_DIR" -maxdepth 1 -type f -name '*.json' -print0)
+    if [[ -s "${FFUF_DIR}/all.jsonl" && -n "${JQ:-}" && -x "$JQ" ]]; then
+        # shellcheck disable=SC2016
+        "$JQ" -r '[(.status // "-" | tostring), (.length // "-" | tostring), (.url // ""), (if (.redirectlocation // "") != "" then "-> " + .redirectlocation else empty end)] | join("\t")' \
+            "${FFUF_DIR}/all.jsonl" | sort -u >"${FFUF_DIR}/hits.txt" 2>/dev/null || true
+    fi
 fi
 # epilog
 COUNTER=1

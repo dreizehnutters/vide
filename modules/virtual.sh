@@ -56,9 +56,15 @@ done <"$vhost_bases"
 
 if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
     : >"${VIRTUAL_DIR}/all.jsonl"
+    : >"${VIRTUAL_DIR}/hits.txt"
     while IFS= read -r -d '' jf; do
         append_json_to_jsonl "$jf" "${VIRTUAL_DIR}/all.jsonl" '.results[]?'
     done < <(find "$VIRTUAL_DIR" -maxdepth 1 -type f -name '*.json' -print0)
+    if [[ -s "${VIRTUAL_DIR}/all.jsonl" && -n "${JQ:-}" && -x "$JQ" ]]; then
+        # shellcheck disable=SC2016
+        "$JQ" -r '[(.status // "-" | tostring), (.length // "-" | tostring), (.host // ""), (.url // ""), (if (.redirectlocation // "") != "" then "-> " + .redirectlocation else empty end)] | join("\t")' \
+            "${VIRTUAL_DIR}/all.jsonl" | sort -u >"${VIRTUAL_DIR}/hits.txt" 2>/dev/null || true
+    fi
 fi
 
 unset vhost_bases
