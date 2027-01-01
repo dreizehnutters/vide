@@ -38,6 +38,8 @@ CLI_RATE_LIMIT=""
 CLI_HEADER=""
 CLI_WORDLIST=""
 CLI_SSH_POLICY=""
+CLI_PREFER_IP=""
+CLI_VHOST_DOMAIN=""
 
 # ---= argument parser =---
 if [[ $# -eq 0 && -t 0 ]]; then
@@ -117,6 +119,14 @@ while [[ $# -gt 0 ]]; do
             CLI_SSH_POLICY="$2"
             shift
             ;;
+        --prefer-ip)
+            CLI_PREFER_IP="true"
+            ;;
+        --vhost-domain)
+            [[ $# -lt 2 ]] && error "Missing argument for $1"
+            CLI_VHOST_DOMAIN="$2"
+            shift
+            ;;
         -h|--help)
             display_help
             exit 0
@@ -162,6 +172,8 @@ fi
 [[ -n "$CLI_HEADER" ]] && CUSTOM_HEADER="$CLI_HEADER"
 [[ -n "$CLI_WORDLIST" ]] && WORDLIST="$CLI_WORDLIST"
 [[ -n "$CLI_SSH_POLICY" ]] && SSHAUDIT_POLICY="$CLI_SSH_POLICY"
+[[ -n "$CLI_PREFER_IP" ]] && PREFER_IP="true"
+[[ -n "$CLI_VHOST_DOMAIN" ]] && VHOST_DOMAIN="$CLI_VHOST_DOMAIN"
 
 # Auto-discover any unset binaries
 resolve_all_bins

@@ -245,6 +245,9 @@ function init_workspace() {
 
     RAW_TARGETS_FILE="${WORK_DIR}/host_port.txt"
     NMAP_META_FILE="${TMP_DIR}/nmap_meta.txt"
+    HOST_IP_MAP_FILE="${TMP_DIR}/host_to_ip.tsv"
+    TLS_TARGETS_FILE="${TMP_DIR}/tls_targets.txt"
+    SSH_TARGETS_FILE="${TMP_DIR}/ssh_targets.txt"
     WS_FILE="${WORK_DIR}/vide_targets.txt"
     WEB_TARGETS_FILE="$WS_FILE"
     TARGETS_FILE="$WEB_TARGETS_FILE"
@@ -406,6 +409,8 @@ ${IN}Overrides & Misc:${RST}
     --rate-limit <n>           Override rate limit
     --header <hdr>             Custom HTTP header (e.g. 'Authorization: Bearer ...')
     --wordlist <file>          Override ffuf directory wordlist
+    --prefer-ip                Prefer IP addresses over PTR hostnames from Nmap XML
+    --vhost-domain <domain>    Base domain for virtual host fuzzing (Host: FUZZ.<domain>)
     --dry-run                  Log and print commands without executing them
     --no-banner                Suppress ASCII banner
     --verify                   Check binaries, config, and default assets
@@ -460,6 +465,46 @@ function sanitize_filename() {
     printf '%s' "${clean:-target}"
 }
 
+function strip_brackets() {
+    local h="$1"
+    h="${h#[}"
+    h="${h%]}"
+    printf '%s' "$h"
+}
+
+function is_ipv6() {
+    local h
+    h="$(strip_brackets "$1")"
+    [[ "$h" == *:*:* ]]
+}
+
+function is_ip_literal() {
+    local h
+    h="$(strip_brackets "$1")"
+    if [[ "$h" == *:*:* ]]; then
+        return 0
+    fi
+    [[ "$h" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]
+}
+
+function format_host_port() {
+    local h p
+    h="$(strip_brackets "$1")"
+    p="$2"
+    if [[ "$h" == *:*:* ]]; then
+        printf '[%s]:%s' "$h" "$p"
+    else
+        printf '%s:%s' "$h" "$p"
+    fi
+}
+
+function lookup_host_ip() {
+    local h="$1"
+    if [[ -n "${HOST_IP_MAP_FILE:-}" && -s "${HOST_IP_MAP_FILE:-}" ]]; then
+        awk -F'\t' -v target="$h" '$1 == target { print $2; exit }' "$HOST_IP_MAP_FILE"
+    fi
+}
+
 function parse() {
     local input="$1"
     unset DO_SSL
@@ -480,13 +525,16 @@ function parse() {
         rest="${rest%%/*}"
     fi
 
-    # Handle bracketed IPv6 [addr]:port or [addr]
+    # Handle bracketed IPv6 [addr]:port or [addr], or bare IPv6 without port
     if [[ "$rest" == \[*\]* ]]; then
         IP="${rest%%]*}]"
         local after_bracket="${rest#*]}"
         if [[ "$after_bracket" == :* ]]; then
             PORT="${after_bracket#:}"
         fi
+    elif [[ "$rest" == *:*:* ]]; then
+        IP="[${rest}]"
+        PORT=0
     elif [[ "$rest" == *:* ]]; then
         IP="${rest%%:*}"
         PORT="${rest#*:}"
@@ -523,10 +571,13 @@ function parse() {
 
 function dissect() {
     local input="$1"
+    PROTO_L4="tcp"
+    TUNNEL=""
     if [[ "$input" == *'#'* ]]; then
-        IFS='#' read -r IP PORT CONF SVC <<<"$input"
+        IFS='#' read -r IP PORT CONF SVC PROTO_L4 TUNNEL <<<"$input"
         [[ -z "$CONF" || ! "$CONF" =~ ^[0-9]+$ ]] && CONF=0
         [[ -z "$SVC" ]] && SVC="?"
+        [[ -z "$PROTO_L4" ]] && PROTO_L4="tcp"
         REPLY=("$IP" "$PORT" "$CONF" "$SVC")
     else
         CONF=10
@@ -540,6 +591,35 @@ function l2() {
     printf "\t${YL}[%s/%s] ${RST}${BD}%s${RST} %s\n" "$COUNTER" "${NUM_WS:-0}" "${1:-}" "${TARGET:-}"
 }
 
+function is_tls_service() {
+    local port="$1"
+    local svc="$2"
+    local tunnel="$3"
+    if [[ "$tunnel" == "ssl" ]]; then
+        return 0
+    fi
+    case "${svc,,}" in
+        https*|*ssl*|*tls*|smtp*|imap*|pop3*|ldap*|ftp*|postgresql*|ms-wbt-server*|xmpp*|vnc*|sips*)
+            return 0
+            ;;
+    esac
+    case "$port" in
+        443|465|587|636|990|993|995|3389|5432|8443)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+function is_ssh_service() {
+    local port="$1"
+    local svc="$2"
+    if [[ "${svc,,}" == *ssh* || "$port" == "22" ]]; then
+        return 0
+    fi
+    return 1
+}
+
 function parse_nmap_xml_files() {
     local -a xml_files=("$@")
     if ! require_bin "$XMLS" "xmlstarlet"; then
@@ -548,36 +628,93 @@ function parse_nmap_xml_files() {
     local raw_parsed="${TMP_DIR}/nmap_raw.txt"
     local dedup_parsed="${TMP_DIR}/nmap_dedup.txt"
 
-    if ! "$XMLS" sel -t -m '//port/state[@state="open"]/parent::port' \
-        --if 'ancestor::host/hostnames/hostname[@type="PTR"]/@name' \
-            -v '(ancestor::host/hostnames/hostname[@type="PTR"]/@name)[1]' \
-        --elif 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
-            -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
-        --else \
-            -v '(ancestor::host/address/@addr)[1]' \
-        --break \
-        -o '#' -v './@portid' -o '#' -v './service/@conf' -o '#' -v './service/@name' \
-        -n "${xml_files[@]}" >"$raw_parsed"; then
-        error "xmlstarlet failed while parsing nmap XML input"
+    if [[ "${PREFER_IP:-false}" == "true" ]]; then
+        if ! "$XMLS" sel -t -m '//port/state[@state="open"]/parent::port' \
+            --if 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
+            --elif 'ancestor::host/address[@addrtype="ipv6"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv6"]/@addr)[1]' \
+            --else \
+                -v '(ancestor::host/address/@addr)[1]' \
+            --break \
+            -o '#' -v './@portid' -o '#' -v './service/@conf' -o '#' -v './service/@name' \
+            -o '#' -v './@protocol' -o '#' -v './service/@tunnel' -o '#' \
+            --if 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
+            --elif 'ancestor::host/address[@addrtype="ipv6"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv6"]/@addr)[1]' \
+            --else \
+                -v '(ancestor::host/address/@addr)[1]' \
+            --break \
+            -n "${xml_files[@]}" >"$raw_parsed"; then
+            error "xmlstarlet failed while parsing nmap XML input"
+        fi
+    else
+        if ! "$XMLS" sel -t -m '//port/state[@state="open"]/parent::port' \
+            --if 'ancestor::host/hostnames/hostname[@type="PTR"]/@name' \
+                -v '(ancestor::host/hostnames/hostname[@type="PTR"]/@name)[1]' \
+            --elif 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
+            --elif 'ancestor::host/address[@addrtype="ipv6"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv6"]/@addr)[1]' \
+            --else \
+                -v '(ancestor::host/address/@addr)[1]' \
+            --break \
+            -o '#' -v './@portid' -o '#' -v './service/@conf' -o '#' -v './service/@name' \
+            -o '#' -v './@protocol' -o '#' -v './service/@tunnel' -o '#' \
+            --if 'ancestor::host/address[@addrtype="ipv4"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv4"]/@addr)[1]' \
+            --elif 'ancestor::host/address[@addrtype="ipv6"]/@addr' \
+                -v '(ancestor::host/address[@addrtype="ipv6"]/@addr)[1]' \
+            --else \
+                -v '(ancestor::host/address/@addr)[1]' \
+            --break \
+            -n "${xml_files[@]}" >"$raw_parsed"; then
+            error "xmlstarlet failed while parsing nmap XML input"
+        fi
     fi
 
     grep '#' "$raw_parsed" | sort -u -V \
         | sort -t'#' -k3,3rn \
-        | awk -F'#' '!a[$1,$2]++' \
+        | awk -F'#' '!a[$1,$2,$5]++' \
         | sort -V >"$dedup_parsed" || true
 
-    cp "$dedup_parsed" "$NMAP_META_FILE"
+    : >"$NMAP_META_FILE"
     : >"$RAW_TARGETS_FILE"
+    : >"$HOST_IP_MAP_FILE"
+    : >"$TLS_TARGETS_FILE"
+    : >"$SSH_TARGETS_FILE"
 
-    local line
+    local line host port conf svc proto tunnel addr hp
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
-        dissect "$line"
-        printf '%s:%s\n' "$IP" "$PORT" >>"$RAW_TARGETS_FILE"
-        unset IP PORT CONF SVC
-    done <"$NMAP_META_FILE"
+        IFS='#' read -r host port conf svc proto tunnel addr <<<"$line"
+        [[ -z "$host" || -z "$port" ]] && continue
+        [[ -z "$proto" ]] && proto="tcp"
+
+        if [[ -n "$addr" && "$host" != "$addr" ]]; then
+            printf '%s\t%s\n' "$host" "$addr" >>"$HOST_IP_MAP_FILE"
+        fi
+
+        printf '%s#%s#%s#%s#%s#%s\n' "$host" "$port" "$conf" "$svc" "$proto" "$tunnel" >>"$NMAP_META_FILE"
+
+        # Exclude UDP ports from TCP/HTTP target lists (UDP stays in NMAP_META_FILE for -en)
+        if [[ "$proto" == "tcp" ]]; then
+            hp="$(format_host_port "$host" "$port")"
+            printf '%s\n' "$hp" >>"$RAW_TARGETS_FILE"
+            if is_tls_service "$port" "$svc" "$tunnel"; then
+                printf '%s\n' "$hp" >>"$TLS_TARGETS_FILE"
+            fi
+            if is_ssh_service "$port" "$svc"; then
+                printf '%s\n' "$hp" >>"$SSH_TARGETS_FILE"
+            fi
+        fi
+    done <"$dedup_parsed"
 
     sort -u -V -o "$RAW_TARGETS_FILE" "$RAW_TARGETS_FILE"
+    sort -u -o "$HOST_IP_MAP_FILE" "$HOST_IP_MAP_FILE"
+    sort -u -V -o "$TLS_TARGETS_FILE" "$TLS_TARGETS_FILE"
+    sort -u -V -o "$SSH_TARGETS_FILE" "$SSH_TARGETS_FILE"
 }
 
 function ingest_input() {
@@ -688,14 +825,34 @@ function exec_modules() {
                 run_module "nmap.sh"
             fi
             if [[ -n "${DO_TESTSSL:-}" ]]; then
-                TARGETS_FILE="$RAW_TARGETS_FILE"
-                NUM_WS="$net_count"
-                run_module "ssl.sh"
+                if [[ "${HAS_NMAP_META:-false}" == "true" && -z "${FORCE_EXEC:-}" && -f "${TLS_TARGETS_FILE:-}" ]]; then
+                    TARGETS_FILE="$TLS_TARGETS_FILE"
+                    NUM_WS="$(count_lines "$TARGETS_FILE")"
+                    if [[ "$NUM_WS" -eq 0 ]]; then
+                        printf '%bno TLS/STARTTLS targets found in XML metadata (use --force to scan all)\n' "$QP"
+                    else
+                        run_module "ssl.sh"
+                    fi
+                else
+                    TARGETS_FILE="$RAW_TARGETS_FILE"
+                    NUM_WS="$net_count"
+                    run_module "ssl.sh"
+                fi
             fi
             if [[ -n "${DO_SSHAUDIT:-}" ]]; then
-                TARGETS_FILE="$RAW_TARGETS_FILE"
-                NUM_WS="$net_count"
-                run_module "ssh.sh"
+                if [[ "${HAS_NMAP_META:-false}" == "true" && -z "${FORCE_EXEC:-}" && -f "${SSH_TARGETS_FILE:-}" ]]; then
+                    TARGETS_FILE="$SSH_TARGETS_FILE"
+                    NUM_WS="$(count_lines "$TARGETS_FILE")"
+                    if [[ "$NUM_WS" -eq 0 ]]; then
+                        printf '%bno SSH targets found in XML metadata (use --force to scan all)\n' "$QP"
+                    else
+                        run_module "ssh.sh"
+                    fi
+                else
+                    TARGETS_FILE="$RAW_TARGETS_FILE"
+                    NUM_WS="$net_count"
+                    run_module "ssh.sh"
+                fi
             fi
         fi
     fi

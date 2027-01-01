@@ -69,6 +69,8 @@ Overrides & Misc:
     --rate-limit <n>           Override rate limit
     --header <hdr>             Custom HTTP header (e.g. 'Authorization: Bearer ...')
     --wordlist <file>          Override ffuf directory wordlist
+    --prefer-ip                Prefer IP addresses over PTR hostnames from Nmap XML
+    --vhost-domain <domain>    Base domain for virtual host fuzzing (Host: FUZZ.<domain>)
     --dry-run                  Log and print commands without executing them
     --no-banner                Suppress ASCII banner
     --verify                   Check binaries, config, and default assets

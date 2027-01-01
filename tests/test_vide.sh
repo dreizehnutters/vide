@@ -455,5 +455,88 @@ OUT_MISS="${TEST_TMP}/out_miss"
 MISS_OUT="$("${REPO_ROOT}/vide.sh" "https://10.0.0.1" -sp -sc -es -c "$MISS_CONFIG" -o "$OUT_MISS" 2>&1)"
 assert_contains "missing binary warns and skips cleanly" "$MISS_OUT" "gowitness not found (skipping)"
 
+# ---= 9. Regression tests: IPv6, UDP exclusion, --prefer-ip, HTTP-400 filter, PTR fallback, byp4xx root skip, --vhost-domain =---
+REG_XML="${TEST_TMP}/regression.xml"
+cat >"$REG_XML" <<'EOF'
+<?xml version="1.0"?>
+<nmaprun>
+  <host>
+    <address addr="10.111.220.10" addrtype="ipv4"/>
+    <hostnames>
+      <hostname name="web01.limen.internal" type="PTR"/>
+    </hostnames>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open"/>
+        <service name="http" tunnel="ssl" conf="10"/>
+      </port>
+      <port protocol="udp" portid="5353">
+        <state state="open"/>
+        <service name="mdns" conf="10"/>
+      </port>
+    </ports>
+  </host>
+  <host>
+    <address addr="fd00:111:220::20" addrtype="ipv6"/>
+    <ports>
+      <port protocol="tcp" portid="443">
+        <state state="open"/>
+        <service name="https" conf="10"/>
+      </port>
+      <port protocol="tcp" portid="22">
+        <state state="open"/>
+        <service name="ssh" conf="10"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
+EOF
+
+# 9a. --prefer-ip + UDP exclusion + IPv6 bracketing + XML service filtering for -el / -eh
+: >"$TRACE_LOG"
+OUT_REG1="${TEST_TMP}/out_reg1"
+"${REPO_ROOT}/vide.sh" "$REG_XML" --prefer-ip -el -eh -c "$STUB_CONFIG" -o "$OUT_REG1" >/dev/null 2>&1
+REG1_RUN="$(find "$OUT_REG1" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+assert_file_contains "--prefer-ip uses IPv4 over PTR hostname" "${REG1_RUN}/host_port.txt" "10.111.220.10:443"
+assert_not_contains "--prefer-ip omits PTR hostname" "$(cat "${REG1_RUN}/host_port.txt")" "web01.limen.internal"
+assert_not_contains "UDP ports excluded from host_port.txt" "$(cat "${REG1_RUN}/host_port.txt")" "5353"
+assert_file_contains "IPv6 addresses bracketed in host_port.txt" "${REG1_RUN}/host_port.txt" "[fd00:111:220::20]:443"
+assert_file_contains "testssl passes -6 for IPv6 target" "$TRACE_LOG" "testssl.sh -6 "
+assert_not_contains "testssl skips SSH port 22 via XML metadata" "$(grep '^testssl.sh ' "$TRACE_LOG" || true)" "]:22"
+assert_file_contains "ssh-audit receives unbracketed IPv6 host with -p 22" "$TRACE_LOG" "ssh-audit -v -p 22 fd00:111:220::20"
+assert_not_contains "ssh-audit skips HTTPS port 443 via XML metadata" "$(grep '^ssh-audit ' "$TRACE_LOG" || true)" "-p 443"
+
+# 9b. httpx PTR->IP DNS fallback + plain HTTP 400-on-HTTPS-port suppression + byp4xx root-URL guard + --vhost-domain
+make_stub httpx <<'STUB'
+out=""
+list=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -o) out="$2"; shift ;;
+        -l) list="$2"; shift ;;
+    esac
+    shift
+done
+if grep -q "web01.limen.internal" "$list" 2>/dev/null; then
+    cat >"$out" <<'JSON'
+{"url":"https://web01.limen.internal:443","input":"web01.limen.internal:443","failed":true,"error":"cause=\"no address found for host\""}
+JSON
+else
+    cat >"$out" <<'JSON'
+{"url":"https://10.111.220.10:443","input":"10.111.220.10:443","status_code":200,"title":"Limen","tech":["nginx"],"failed":false}
+{"url":"http://10.111.220.10:443","input":"10.111.220.10:443","status_code":400,"title":"400 Bad Request","tech":["nginx"],"failed":false}
+JSON
+fi
+STUB
+
+: >"$TRACE_LOG"
+OUT_REG2="${TEST_TMP}/out_reg2"
+"${REPO_ROOT}/vide.sh" "$REG_XML" -sc -eb -ev --vhost-domain limen.internal -c "$STUB_CONFIG" -o "$OUT_REG2" >/dev/null 2>&1
+REG2_RUN="$(find "$OUT_REG2" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+assert_file_contains "httpx retries unresolvable PTR via XML IP" "${REG2_RUN}/https_servers.txt" "https://10.111.220.10:443"
+assert_not_contains "httpx drops plain HTTP 400 on live HTTPS port" "$(cat "${REG2_RUN}/http_servers.txt")" "http://10.111.220.10:443"
+assert_not_contains "byp4xx skips path-less root URLs" "$(cat "$TRACE_LOG")" "byp4xx "
+assert_file_contains "virtual.sh honors --vhost-domain" "$TRACE_LOG" "-H Host: FUZZ.limen.internal"
+
 printf '\n=== Test Summary: %d passed, %d failed ===\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]

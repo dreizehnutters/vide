@@ -31,10 +31,14 @@ while IFS= read -r TARGET; do
     parse "$TARGET"
     l2 "vhost fuzz"
     host_slug="$(sanitize_filename "${PROTO}_${IP}_${PORT}")"
+    vhost_suffix="${VHOST_DOMAIN:-$(strip_brackets "$IP")}"
+    if [[ -z "${VHOST_DOMAIN:-}" ]] && is_ip_literal "$IP"; then
+        printf "\t${QP}vhost fuzzing bare IP '%s' without --vhost-domain (pass --vhost-domain <domain> for real vhost discovery)\n" "$IP" >&2
+    fi
 
     vhost_cmd=(
         "$FFUF" -u "$BASE_URL"
-        -H "Host: FUZZ.${IP}"
+        -H "Host: FUZZ.${vhost_suffix}"
         -w "$VWORDLIST"
         -ac -mc all -c
         -t "$THREADS"
@@ -47,7 +51,7 @@ while IFS= read -r TARGET; do
     run_cmd "${vhost_cmd[@]}" </dev/null || true
 
     ((COUNTER++))
-    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL host_slug vhost_cmd
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL host_slug vhost_suffix vhost_cmd
 done <"$vhost_bases"
 
 if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then

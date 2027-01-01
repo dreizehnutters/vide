@@ -20,6 +20,7 @@ gw_cmd=(
     --write-jsonl-file "${SCREENSHOT_DIR}/gowitness.jsonl"
 )
 
+[[ -n "${GOWITNESS_DRIVER:-}" ]] && gw_cmd+=(--driver "$GOWITNESS_DRIVER")
 [[ -n "${SCAN_HEADER:-}" ]] && gw_cmd+=(--chrome-user-agent "$SCAN_HEADER")
 [[ -n "${CUSTOM_HEADER:-}" ]] && gw_cmd+=(--chrome-header "$CUSTOM_HEADER")
 [[ -n "${PROXY:-}" ]] && gw_cmd+=(--chrome-proxy "$PROXY")

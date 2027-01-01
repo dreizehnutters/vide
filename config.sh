@@ -31,6 +31,8 @@ RATE_LIMIT=100
 SCAN_HEADER="github.com/dreizehnutters/vide"
 CUSTOM_HEADER=""
 PROXY=""
+PREFER_IP="false"
+VHOST_DOMAIN=""
 
 # ---= httpx =---
 # Leave empty for safe default GET probing; set e.g. "GET,HEAD,OPTIONS" or "ALL" if desired
@@ -39,6 +41,8 @@ HTTPX_METHODS=""
 # ---= screenshots (gowitness v3) =---
 SS_TIMEOUT=30
 GOWITNESS_THREADS=6
+# gowitness v3 driver: "gorod" avoids chromedp multi-thread deadline timeouts (or set "chromedp")
+GOWITNESS_DRIVER="gorod"
 
 # ---= whatweb =---
 WHATWEB_LEVEL=3
@@ -65,7 +69,7 @@ FFUF_OUTFORMAT="json"
 
 # ---= testssl.sh =---
 # Fast, complete TLS audit (add -E if an exhaustive per-protocol cipher list is required)
-TESTSSL_EXTRA_OPTS="--connect-timeout 10 --openssl-timeout 10 -p -s -S -P -U --warnings off --mapping no-openssl"
+TESTSSL_EXTRA_OPTS="--connect-timeout 10 --openssl-timeout 10 -p -s -S -P -U --warnings off --color 0 --mapping no-openssl"
 
 # ---= ssh-audit =---
 # Default BSI TR-02102-4 aligned policy file; set to "none" or "" to disable policy check,

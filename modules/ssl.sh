@@ -19,16 +19,46 @@ while IFS= read -r TARGET; do
 
     parse "$TARGET"
     [[ "$PORT" -eq 0 ]] && PORT=443
-    host_slug="$(sanitize_filename "${IP}_${PORT}")"
+    scan_host="$(strip_brackets "$IP")"
+    target_spec="$(format_host_port "$scan_host" "$PORT")"
+    host_slug="$(sanitize_filename "${scan_host}_${PORT}")"
     target_tmp="${TESTSSL_TMP}/${host_slug}"
     mkdir -p "$target_tmp"
 
-    l2 "testssl.sh scan (${IP}:${PORT})"
+    target_opts=("${testssl_extra[@]}")
+    if is_ipv6 "$scan_host"; then
+        has_v6="false"
+        for opt in "${target_opts[@]}"; do
+            [[ "$opt" == "-6" ]] && has_v6="true"
+        done
+        [[ "$has_v6" == "false" ]] && target_opts=(-6 "${target_opts[@]}")
+        unset has_v6
+    fi
 
-    run_cmd "$TESTSSL" "${testssl_extra[@]}" \
+    l2 "testssl.sh scan (${target_spec})"
+
+    run_cmd "$TESTSSL" "${target_opts[@]}" \
         --logfile "${target_tmp}/${host_slug}.log" \
         -oJ "${target_tmp}/${host_slug}.json" \
-        "${IP}:${PORT}" || true
+        "$target_spec" || true
+
+    # If PTR hostname failed local DNS resolution, retry with its XML IP address
+    if [[ "${DRY_RUN:-false}" != "true" && -f "${target_tmp}/${host_slug}.log" ]] \
+        && grep -qiE "Unable to open a socket|No IPv4/IPv6 address|cannot resolve|Can't resolve" "${target_tmp}/${host_slug}.log" 2>/dev/null; then
+        mapped_ip="$(lookup_host_ip "$scan_host")"
+        if [[ -n "$mapped_ip" && "$mapped_ip" != "$scan_host" ]]; then
+            printf "\t${EP}DNS lookup failed for '%s'; retrying testssl.sh via IP %s\n" "$scan_host" "$mapped_ip" >&2
+            rm -rf "${target_tmp:?}"/*
+            target_spec="$(format_host_port "$mapped_ip" "$PORT")"
+            target_opts=("${testssl_extra[@]}")
+            is_ipv6 "$mapped_ip" && target_opts=(-6 "${target_opts[@]}")
+            run_cmd "$TESTSSL" "${target_opts[@]}" \
+                --logfile "${target_tmp}/${host_slug}.log" \
+                -oJ "${target_tmp}/${host_slug}.json" \
+                "$target_spec" || true
+        fi
+        unset mapped_ip
+    fi
 
     if [[ "${DRY_RUN:-false}" != "true" ]]; then
         shopt -s nullglob
@@ -36,16 +66,16 @@ while IFS= read -r TARGET; do
         shopt -u nullglob
 
         if [[ "${#json_files[@]}" -eq 0 ]]; then
-            printf '%s:%s\n' "$IP" "$PORT" >>"$TESTSSL_ERRORS"
+            printf '%s\n' "$target_spec" >>"$TESTSSL_ERRORS"
         else
             for jf in "${json_files[@]}"; do
                 if grep -q "Scan interrupted" "$jf" 2>/dev/null; then
-                    printf '%s:%s\n' "$IP" "$PORT" >>"$TESTSSL_ERRORS"
+                    printf '%s\n' "$target_spec" >>"$TESTSSL_ERRORS"
                     break
                 elif [[ -n "${JQ:-}" && -x "$JQ" ]]; then
                     sev="$("$JQ" -r '.scanResult[]?.severity // empty' "$jf" 2>/dev/null | head -n1)"
                     if [[ -n "$sev" && "$sev" != "null" ]]; then
-                        printf '%s:%s\n' "$IP" "$PORT" >>"$TESTSSL_ERRORS"
+                        printf '%s\n' "$target_spec" >>"$TESTSSL_ERRORS"
                         break
                     fi
                 fi
@@ -57,7 +87,7 @@ while IFS= read -r TARGET; do
 
     rm -rf "$target_tmp"
     ((COUNTER++))
-    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL host_slug target_tmp json_files jf sev
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL scan_host target_spec target_opts host_slug target_tmp json_files jf sev
 done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | sort -V)
 
 if [[ "${DRY_RUN:-false}" != "true" ]]; then
