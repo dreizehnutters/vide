@@ -25,7 +25,11 @@ while IFS= read -r TARGET; do
         target_url="${BASE_URL%/}${URL_PATH%/}/FUZZ"
     fi
 
-    out_file="${FFUF_DIR}/${FILE_NAME}.${FFUF_OUTFORMAT}"
+    if [[ "${FFUF_OUTFORMAT}" == "all" ]]; then
+        out_file="${FFUF_DIR}/${FILE_NAME}"
+    else
+        out_file="${FFUF_DIR}/${FILE_NAME}.${FFUF_OUTFORMAT}"
+    fi
     ffuf_cmd=(
         "$FFUF" -X METHOD -u "$target_url"
         -w "${METHODS}:METHOD,${WORDLIST}:FUZZ"
@@ -43,7 +47,7 @@ while IFS= read -r TARGET; do
     unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL target_url out_file ffuf_cmd
 done < <(grep -v '^[[:space:]]*#' "$TARGETS_FILE" | sed '/^[[:space:]]*$/d' | sort -V)
 
-if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
+if [[ "${DRY_RUN:-false}" != "true" && ( "${FFUF_OUTFORMAT}" == "json" || "${FFUF_OUTFORMAT}" == "all" ) ]]; then
     : >"${FFUF_DIR}/all.jsonl"
     : >"${FFUF_DIR}/hits.txt"
     while IFS= read -r -d '' jf; do
@@ -53,6 +57,9 @@ if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
         # shellcheck disable=SC2016
         "$JQ" -r '[(.status // "-" | tostring), (.length // "-" | tostring), (.url // ""), (if (.redirectlocation // "") != "" then "-> " + .redirectlocation else empty end)] | join("\t")' \
             "${FFUF_DIR}/all.jsonl" | sort -u >"${FFUF_DIR}/hits.txt" 2>/dev/null || true
+    fi
+    if [[ "${FFUF_HTML:-false}" == "true" ]]; then
+        write_ffuf_html_report "${FFUF_DIR}/all.jsonl" "${FFUF_DIR}/report.html" "vide.sh - ffuf Directory Report" "false"
     fi
 fi
 # epilog

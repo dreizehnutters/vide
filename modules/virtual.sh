@@ -36,6 +36,12 @@ while IFS= read -r TARGET; do
         printf "\t${QP}vhost fuzzing bare IP '%s' without --vhost-domain (pass --vhost-domain <domain> for real vhost discovery)\n" "$IP" >&2
     fi
 
+    if [[ "${FFUF_OUTFORMAT}" == "all" ]]; then
+        vhost_out="${VIRTUAL_DIR}/${host_slug}"
+    else
+        vhost_out="${VIRTUAL_DIR}/${host_slug}.${FFUF_OUTFORMAT}"
+    fi
+
     vhost_cmd=(
         "$FFUF" -u "$BASE_URL"
         -H "Host: FUZZ.${vhost_suffix}"
@@ -43,7 +49,7 @@ while IFS= read -r TARGET; do
         -ac -mc all -c
         -t "$THREADS"
         -of "$FFUF_OUTFORMAT"
-        -o "${VIRTUAL_DIR}/${host_slug}.${FFUF_OUTFORMAT}"
+        -o "$vhost_out"
     )
     [[ -n "${CUSTOM_HEADER:-}" ]] && vhost_cmd+=(-H "$CUSTOM_HEADER")
     [[ -n "${PROXY:-}" ]] && vhost_cmd+=(-x "$PROXY")
@@ -51,10 +57,10 @@ while IFS= read -r TARGET; do
     run_cmd "${vhost_cmd[@]}" </dev/null || true
 
     ((COUNTER++))
-    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL host_slug vhost_suffix vhost_cmd
+    unset PROTO IP PORT URL_PATH BASE_URL FILE_NAME DO_SSL host_slug vhost_suffix vhost_out vhost_cmd
 done <"$vhost_bases"
 
-if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
+if [[ "${DRY_RUN:-false}" != "true" && ( "${FFUF_OUTFORMAT}" == "json" || "${FFUF_OUTFORMAT}" == "all" ) ]]; then
     : >"${VIRTUAL_DIR}/all.jsonl"
     : >"${VIRTUAL_DIR}/hits.txt"
     while IFS= read -r -d '' jf; do
@@ -64,6 +70,9 @@ if [[ "${DRY_RUN:-false}" != "true" && "${FFUF_OUTFORMAT}" == "json" ]]; then
         # shellcheck disable=SC2016
         "$JQ" -r '[(.status // "-" | tostring), (.length // "-" | tostring), (.host // ""), (.url // ""), (if (.redirectlocation // "") != "" then "-> " + .redirectlocation else empty end)] | join("\t")' \
             "${VIRTUAL_DIR}/all.jsonl" | sort -u >"${VIRTUAL_DIR}/hits.txt" 2>/dev/null || true
+    fi
+    if [[ "${FFUF_HTML:-false}" == "true" ]]; then
+        write_ffuf_html_report "${VIRTUAL_DIR}/all.jsonl" "${VIRTUAL_DIR}/report.html" "vide.sh - Virtual Host Fuzzing Report" "true"
     fi
 fi
 

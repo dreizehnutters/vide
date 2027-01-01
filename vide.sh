@@ -40,6 +40,7 @@ CLI_WORDLIST=""
 CLI_SSH_POLICY=""
 CLI_PREFER_IP=""
 CLI_VHOST_DOMAIN=""
+CLI_FFUF_HTML=""
 
 # ---= argument parser =---
 if [[ $# -eq 0 && -t 0 ]]; then
@@ -129,6 +130,9 @@ while [[ $# -gt 0 ]]; do
             CLI_VHOST_DOMAIN="$2"
             shift
             ;;
+        --ffuf-html)
+            CLI_FFUF_HTML="true"
+            ;;
         -h|--help)
             display_help
             exit 0
@@ -176,6 +180,7 @@ fi
 [[ -n "$CLI_SSH_POLICY" ]] && SSHAUDIT_POLICY="$CLI_SSH_POLICY"
 [[ -n "$CLI_PREFER_IP" ]] && PREFER_IP="true"
 [[ -n "$CLI_VHOST_DOMAIN" ]] && VHOST_DOMAIN="$CLI_VHOST_DOMAIN"
+[[ -n "$CLI_FFUF_HTML" ]] && FFUF_HTML="true"
 
 # Auto-discover any unset binaries
 resolve_all_bins
