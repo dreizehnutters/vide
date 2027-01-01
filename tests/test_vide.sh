@@ -688,6 +688,10 @@ assert_file_contains "nuclei_net invokes nuclei with -type network" "$TRACE_LOG"
 assert_file_contains "nuclei_net writes net_findings.jsonl" "${NET_RUN}/nuclei/net_findings.jsonl" '"template-id":"stub-check"'
 assert_file_contains "nuclei_net writes net_findings.txt" "${NET_RUN}/nuclei/net_findings.txt" "[info] stub finding"
 assert_file_contains "run_meta.json records nuclei_net module" "${NET_RUN}/run_meta.json" '"nuclei_net"'
+assert_file_contains "summary.txt written with SNMP count" "${SNMP_RUN}/summary.txt" "SNMP hits: 1 hosts walked"
+assert_file_contains "summary.txt written with Nuclei web and net counts" "${NET_RUN}/summary.txt" "NucleiNet: 1 infra findings"
+assert_file_contains "summary.txt written with SSH policy fail count" "${OUT_REG1}/$(basename "$REG1_RUN")/summary.txt" "1/1 policy failed"
+assert_file_contains "summary.txt written with TLS JSON count" "${OUT_REG1}/$(basename "$REG1_RUN")/summary.txt" "TLS audit: 2 JSON reports"
 
 printf '\n=== Test Summary: %d passed, %d failed ===\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]]

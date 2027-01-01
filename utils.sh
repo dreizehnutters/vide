@@ -378,6 +378,114 @@ function write_run_meta() {
     fi
 }
 
+function write_run_summary() {
+    local summary_file="${WORK_DIR}/summary.txt"
+    local raw_cnt web_cnt http_cnt https_cnt snmp_tgt_cnt
+    raw_cnt="$(count_lines "$RAW_TARGETS_FILE")"
+    web_cnt="$(count_lines "$WEB_TARGETS_FILE")"
+    http_cnt="$(count_lines "$HTTP_SERVERS")"
+    https_cnt="$(count_lines "$HTTPS_SERVERS")"
+    snmp_tgt_cnt=0
+    [[ -f "${SNMP_TARGETS_FILE:-}" ]] && snmp_tgt_cnt="$(count_lines "$SNMP_TARGETS_FILE")"
+
+    local -a lines=()
+    lines+=("=== vide.sh Run Summary ===")
+    lines+=("Workspace: ${WORK_DIR}")
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        lines+=("Mode:      dry-run (no external tools executed)")
+    fi
+    if [[ "$snmp_tgt_cnt" -gt 0 ]]; then
+        lines+=("Targets:   ${raw_cnt} TCP, ${snmp_tgt_cnt} SNMP (udp/161)")
+    else
+        lines+=("Targets:   ${raw_cnt}")
+    fi
+
+    if has_web_modules || ! has_net_modules; then
+        lines+=("Web live:  ${web_cnt} (${http_cnt} http / ${https_cnt} https)")
+    fi
+
+    if [[ -n "${DO_SCREENSHOTS:-}" ]]; then
+        local ss_cnt=0
+        if [[ -f "${SCREENSHOT_DIR}/gowitness.jsonl" ]]; then
+            ss_cnt="$(count_lines "${SCREENSHOT_DIR}/gowitness.jsonl")"
+        elif [[ -d "$SCREENSHOT_DIR" ]]; then
+            ss_cnt="$(find "$SCREENSHOT_DIR" -maxdepth 1 -type f \( -name '*.jpeg' -o -name '*.jpg' -o -name '*.png' \) | wc -l | tr -d '[:space:]')"
+        fi
+        lines+=("Screens:   ${ss_cnt} captured (screenshots/)")
+    fi
+
+    if [[ -n "${DO_WHATWEB:-}" ]]; then
+        local ww_cnt
+        ww_cnt="$(count_lines "${WW_DIR}/all.jsonl")"
+        lines+=("WhatWeb:   ${ww_cnt} records (whatweb/brief_all.log)")
+    fi
+
+    if [[ -n "${DO_FFUF:-}" ]]; then
+        local ffuf_cnt
+        ffuf_cnt="$(count_lines "${FFUF_DIR}/all.jsonl")"
+        lines+=("ffuf hits: ${ffuf_cnt} (ffuf/all.jsonl)")
+    fi
+
+    if [[ -n "${DO_VIRTUAL:-}" ]]; then
+        local vhost_cnt
+        vhost_cnt="$(count_lines "${VIRTUAL_DIR}/all.jsonl")"
+        lines+=("Vhosts:    ${vhost_cnt} hits (virtual/all.jsonl)")
+    fi
+
+    if [[ -n "${DO_NUCLEI:-}" ]]; then
+        local nuc_cnt nuc_sev=""
+        nuc_cnt="$(count_lines "${NUCLEI_DIR}/findings.jsonl")"
+        if [[ "$nuc_cnt" -gt 0 && -n "${JQ:-}" && -x "$JQ" ]]; then
+            # shellcheck disable=SC2016
+            nuc_sev="$("$JQ" -rs '[.[].info.severity // empty] | group_by(.) | map("\(.[0]):\(length)") | join(", ")' "${NUCLEI_DIR}/findings.jsonl" 2>/dev/null || true)"
+        fi
+        if [[ -n "$nuc_sev" ]]; then
+            lines+=("Nuclei:    ${nuc_cnt} web findings (${nuc_sev}) (nuclei/findings.txt)")
+        else
+            lines+=("Nuclei:    ${nuc_cnt} web findings (nuclei/findings.txt)")
+        fi
+    fi
+
+    if [[ -n "${DO_NUCLEI_NET:-}" ]]; then
+        local nnet_cnt
+        nnet_cnt="$(count_lines "${NUCLEI_DIR}/net_findings.jsonl")"
+        lines+=("NucleiNet: ${nnet_cnt} infra findings (nuclei/net_findings.txt)")
+    fi
+
+    if [[ -n "${DO_SSHAUDIT:-}" ]]; then
+        local ssh_cnt pol_total pol_fail=0
+        ssh_cnt="$(count_lines "${SSHAUDIT_DIR}/all.jsonl")"
+        pol_total="$(count_lines "${SSHAUDIT_DIR}/policy_all.jsonl")"
+        if [[ "$pol_total" -gt 0 && -n "${JQ:-}" && -x "$JQ" ]]; then
+            pol_fail="$("$JQ" -s '[.[] | select(.passed == false)] | length' "${SSHAUDIT_DIR}/policy_all.jsonl" 2>/dev/null || printf '0')"
+        fi
+        if [[ "$pol_total" -gt 0 ]]; then
+            lines+=("SSH audit: ${ssh_cnt} hosts (${pol_fail}/${pol_total} policy failed) (ssh-audit/)")
+        else
+            lines+=("SSH audit: ${ssh_cnt} hosts (ssh-audit/)")
+        fi
+    fi
+
+    if [[ -n "${DO_TESTSSL:-}" ]]; then
+        local tls_cnt=0
+        if [[ -d "$TESTSSL_DIR" ]]; then
+            tls_cnt="$(find "$TESTSSL_DIR" -maxdepth 1 -type f -name '*.json' | wc -l | tr -d '[:space:]')"
+        fi
+        lines+=("TLS audit: ${tls_cnt} JSON reports (testssl/)")
+    fi
+
+    if [[ -n "${DO_SNMP:-}" ]]; then
+        local snmp_cnt
+        snmp_cnt="$(count_lines "${SNMP_DIR}/all.jsonl")"
+        lines+=("SNMP hits: ${snmp_cnt} hosts walked (snmp/all.jsonl)")
+    fi
+
+    printf '%s\n' "${lines[@]}" >"$summary_file"
+    printf '\n'
+    printf '%s\n' "${lines[@]}"
+    printf '%bsummary saved -> '\''%b%s%b'\''\n' "$OP" "$IL" "$summary_file" "$RST"
+}
+
 function display_help() {
     # shellcheck disable=SC2059
     printf "\
@@ -937,6 +1045,7 @@ function exec_modules() {
     fi
 
     write_run_meta
+    write_run_summary
     printf '%benjoy%b\n' "$MP" "$RST"
 }
 

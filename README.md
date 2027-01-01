@@ -80,7 +80,7 @@ Overrides & Misc:
 
 ### Runtime & Output Notes
 - **Dual-stream pipeline**: Web modules (`-es`, `-ew`, `-eu`, `-ef`, `-ev`, `-ej`, `-eb`, `--all`) consume `httpx`/crawled URLs while service modules (`-en`, `-el`, `-eh`) consume raw `host:port` targets (and nmap XML service/confidence metadata for `-en`), so both can run together cleanly. If only service modules are requested, `httpx` and `katana` are skipped automatically.
-- **Structured JSONL everywhere**: Every run writes `run_meta.json` plus machine-readable JSONL outputs for downstream triage/reporting:
+- **Structured JSONL & end-of-run summary**: Every run prints and saves a compact `summary.txt` scoreboard alongside `run_meta.json` and machine-readable JSONL outputs for downstream triage/reporting:
   - `httpx/scan.jsonl` (with Wappalyzer `-td` tech detection) + `httpx/scan.log`
   - `screenshots/gowitness.jsonl` + `screenshots/gowitness.sqlite3` (`gowitness` v3)
   - `nuclei/findings.jsonl` (with raw request/response `-irr`) + `nuclei/findings.txt`
