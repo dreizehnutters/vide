@@ -133,6 +133,9 @@ while [[ $# -gt 0 ]]; do
         --ffuf-html)
             CLI_FFUF_HTML="true"
             ;;
+        --no-ffuf-html)
+            CLI_FFUF_HTML="false"
+            ;;
         -h|--help)
             display_help
             exit 0
@@ -180,7 +183,7 @@ fi
 [[ -n "$CLI_SSH_POLICY" ]] && SSHAUDIT_POLICY="$CLI_SSH_POLICY"
 [[ -n "$CLI_PREFER_IP" ]] && PREFER_IP="true"
 [[ -n "$CLI_VHOST_DOMAIN" ]] && VHOST_DOMAIN="$CLI_VHOST_DOMAIN"
-[[ -n "$CLI_FFUF_HTML" ]] && FFUF_HTML="true"
+[[ -n "$CLI_FFUF_HTML" ]] && FFUF_HTML="$CLI_FFUF_HTML"
 
 # Auto-discover any unset binaries
 resolve_all_bins

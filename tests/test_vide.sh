@@ -318,6 +318,7 @@ VWORDLIST="${REPO_ROOT}/misc/virtual.list"
 FFUF_METHODS="GET"
 EXTENSIONS=".php,.html"
 FFUF_OUTFORMAT="json"
+FFUF_HTML="true"
 TESTSSL_EXTRA_OPTS="--connect-timeout 10 --openssl-timeout 5"
 SSHAUDIT_POLICY="${REPO_ROOT}/misc/bsi-tr-02102-4.pol"
 SSHAUDIT_CONFIG=""
@@ -402,7 +403,7 @@ assert_contains "--force runs low-confidence nmap port" "$FORCE_OUT" "nsePP.sh f
 # ---= 8. Real stub execution of full web + ssl + ssh pipeline & JSONL outputs =---
 : >"$TRACE_LOG"
 OUT_REAL="${TEST_TMP}/out_real"
-"${REPO_ROOT}/vide.sh" "${XML_DIR}/scan.xml" --all -el -eh --ffuf-html -c "$STUB_CONFIG" -o "$OUT_REAL" --proxy "http://127.0.0.1:8080/" --header "X-Scope: yes" >/dev/null 2>&1
+"${REPO_ROOT}/vide.sh" "${XML_DIR}/scan.xml" --all -el -eh -c "$STUB_CONFIG" -o "$OUT_REAL" --proxy "http://127.0.0.1:8080/" --header "X-Scope: yes" >/dev/null 2>&1
 RUN_DIR="$(find "$OUT_REAL" -mindepth 1 -maxdepth 1 -type d | head -n1)"
 
 assert_file_contains "httpx uses -json and -td" "$TRACE_LOG" "-json"
@@ -436,14 +437,14 @@ assert_file_contains "ffuf ran without double scheme" "$TRACE_LOG" "-u https://1
 assert_not_contains "ffuf never produces double http://" "$(cat "$TRACE_LOG")" "http://http://"
 assert_file_contains "ffuf wrote merged all.jsonl" "${RUN_DIR}/ffuf/all.jsonl" '"status":200'
 assert_file_contains "ffuf wrote grep-friendly hits.txt" "${RUN_DIR}/ffuf/hits.txt" "https://10.0.0.1:8443/admin"
-assert_file_contains "ffuf --ffuf-html wrote offline report.html" "${RUN_DIR}/ffuf/report.html" "https://10.0.0.1:8443/admin"
+assert_file_contains "ffuf writes offline report.html by default" "${RUN_DIR}/ffuf/report.html" "https://10.0.0.1:8443/admin"
 assert_not_contains "ffuf report.html has no external script src" "$(cat "${RUN_DIR}/ffuf/report.html")" "<script src="
 
 assert_file_contains "virtual.sh sets Host without port or path" "$TRACE_LOG" "-H Host: FUZZ.10.0.0.1"
 assert_file_contains "virtual.sh outputs .json extension" "$TRACE_LOG" "${RUN_DIR}/virtual/https_10.0.0.1_8443.json"
 assert_file_contains "virtual.sh wrote merged all.jsonl" "${RUN_DIR}/virtual/all.jsonl" '"status":200'
 assert_file_contains "virtual.sh wrote grep-friendly hits.txt" "${RUN_DIR}/virtual/hits.txt" "https://10.0.0.1:8443/admin"
-assert_file_contains "virtual.sh --ffuf-html wrote offline report.html" "${RUN_DIR}/virtual/report.html" "https://10.0.0.1:8443/admin"
+assert_file_contains "virtual.sh writes offline report.html by default" "${RUN_DIR}/virtual/report.html" "https://10.0.0.1:8443/admin"
 VHOST_CALLS="$(grep -c "Host: FUZZ\." "$TRACE_LOG" || true)"
 assert_eq "virtual.sh deduplicated to 2 unique base hosts" "2" "$VHOST_CALLS"
 

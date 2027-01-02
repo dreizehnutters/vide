@@ -75,7 +75,7 @@ Overrides & Misc:
     --wordlist <file>          Override ffuf directory wordlist
     --prefer-ip                Prefer IP addresses over PTR hostnames from Nmap XML
     --vhost-domain <domain>    Base domain for virtual host fuzzing (Host: FUZZ.<domain>)
-    --ffuf-html                Generate merged offline HTML reports (ffuf/report.html & virtual/report.html)
+    --ffuf-html / --no-ffuf-html  Enable (default) or disable offline ffuf/virtual report.html
     --dry-run                  Log and print commands without executing them
     --no-banner                Suppress ASCII banner
     --verify                   Check binaries, config, and default assets
@@ -88,7 +88,7 @@ Overrides & Misc:
   - `screenshots/gowitness.jsonl` + `screenshots/gowitness.sqlite3` (`gowitness` v3)
   - `nuclei/findings.jsonl` (with raw request/response `-irr`) + `nuclei/findings.txt`
   - `whatweb/all.jsonl` + `brief_all.log` / `deep_all.log`
-  - `ffuf/hits.txt` & `virtual/hits.txt` (grep-friendly TSV) + optional offline `report.html` (`--ffuf-html`) + `all.jsonl` + per-target `.json`
+  - `ffuf/hits.txt` & `virtual/hits.txt` (grep-friendly TSV) + offline `report.html` (default on; disable with `--no-ffuf-html`) + `all.jsonl` + per-target `.json`
   - `testssl/all.jsonl` + per-target `.json` / `.log`
   - `ssh-audit/all.jsonl` & `ssh-audit/policy_all.jsonl` + per-target `.txt` / `.json`
 - **Nuclei Scanning (`-eu`)**: Runs a fast, engagement-safe default profile (`-type http -as`, `-severity low,medium,high,critical`, `-etags dos,fuzz,intrusive`, `-bulk-size 25`, `-no-interactsh`). Tune or clear `NUCLEI_SEVERITY`, `NUCLEI_EXCLUDE_TAGS`, `NUCLEI_BULK_SIZE`, and `NUCLEI_EXTRA_OPTS` in `config.sh` for a full unfiltered sweep.

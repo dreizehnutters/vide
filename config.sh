@@ -69,8 +69,8 @@ VWORDLIST="${SCRIPTPATH}/misc/virtual.list"
 FFUF_METHODS="GET"
 EXTENSIONS=".php,.html,.aspx,.asp,.cgi,.jsp"
 FFUF_OUTFORMAT="json"
-# Generate a merged, offline HTML report (ffuf/report.html & virtual/report.html) when true (or via --ffuf-html)
-FFUF_HTML="false"
+# Generate a merged, offline HTML report (ffuf/report.html & virtual/report.html) by default (disable via --no-ffuf-html)
+FFUF_HTML="true"
 
 # ---= testssl.sh =---
 # Fast, complete TLS audit (add -E if an exhaustive per-protocol cipher list is required)

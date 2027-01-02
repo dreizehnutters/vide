@@ -628,7 +628,7 @@ ${IN}Overrides & Misc:${RST}
     --wordlist <file>          Override ffuf directory wordlist
     --prefer-ip                Prefer IP addresses over PTR hostnames from Nmap XML
     --vhost-domain <domain>    Base domain for virtual host fuzzing (Host: FUZZ.<domain>)
-    --ffuf-html                Generate merged offline HTML reports (ffuf/report.html & virtual/report.html)
+    --ffuf-html / --no-ffuf-html  Enable (default) or disable offline ffuf/virtual report.html
     --dry-run                  Log and print commands without executing them
     --no-banner                Suppress ASCII banner
     --verify                   Check binaries, config, and default assets
